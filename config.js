@@ -6,3 +6,6 @@
 export const SUPABASE_URL = 'https://pkhudyumweosjvziamac.supabase.co';
 export const SUPABASE_ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBraHVkeXVtd2Vvc2p2emlhbWFjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYzNzQ3MjksImV4cCI6MjExMTk1MDcyOX0.HYA3SVq6Iu9sQmksR1ekcD4_DN9uPlgMpWzvlxBJQtY';
+
+// Chiave pubblica per le notifiche sul telefono (quella privata è solo su Supabase, nei Secrets)
+export const VAPID_PUBLIC_KEY = 'BImK8UHtdZ5AQPVRawoAStY3GVmIoVLLvkv4EGYgTbcwJc1Ba_Xaim1_R3lKlUfLkiATZFpnWoGcMDNjZwm00QE';
