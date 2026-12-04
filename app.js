@@ -81,7 +81,7 @@ async function refreshMe() {
 }
 
 const KIND = {
-  cerco: { label: 'CERCO IN PRESTITO', short: 'Cerco', hint: 'in prestito', what: 'Cosa ti serve?', ph: 'Es. seggiolino auto' },
+  cerco: { label: 'CERCO', short: 'Cerco', hint: 'in prestito o in regalo', what: 'Cosa ti serve?', ph: 'Es. seggiolino auto' },
   presto: { label: 'PRESTO', short: 'Presto', hint: 'una cosa mia', what: 'Cosa presti?', ph: 'Es. lettino da campeggio' },
   regalo: { label: 'REGALO', short: 'Regalo', hint: 'non mi serve più', what: 'Cosa regali?', ph: 'Es. grembiuli taglia 4 anni' },
   vendo: { label: 'VENDO', short: 'Vendo', hint: 'usato, a poco', what: 'Cosa vendi?', ph: 'Es. passeggino leggero' },
