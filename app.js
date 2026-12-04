@@ -111,6 +111,7 @@ const icon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICO
 // ---------------------------------------------------------------------
 
 async function start() {
+  if ((location.hash || '').startsWith('#/privacy')) return renderPrivacy();
   const { data } = await sb.auth.getSession();
   session = data.session;
   if (!session) return renderLogin();
@@ -120,6 +121,7 @@ async function start() {
   me = ctx;
   if (!me) return renderJoin();
   if (me.status === 'suspended') return renderSuspended();
+  if (!me.privacy_at) return renderPrivacyConsent();
   if ((me.sections || []).length && me.sections.every((x) => x.approved === false)) return renderPending();
   route();
   offerInviteSection();
@@ -156,7 +158,10 @@ function route() {
   return renderBoard();
 }
 
-window.addEventListener('hashchange', route);
+window.addEventListener('hashchange', () => {
+  if ((location.hash || '').startsWith('#/privacy')) return renderPrivacy();
+  route();
+});
 // Si aggiorna da sola: quando riapri l'app e ogni 30 secondi per "Chi è al parco"
 document.addEventListener('visibilitychange', () => {
   // solo sulla bacheca: nelle altre pagine non cancelliamo quello che stai scrivendo
@@ -208,6 +213,7 @@ function renderLogin(step = 'email', email = '') {
           <input class="input" id="email" type="email" autocomplete="email" required value="${esc(email)}"></div>
         <p class="error" id="err" hidden></p>
         <button class="btn block big">Mandami l'email</button>
+        <a class="linkbtn quiet" href="#/privacy">Informativa privacy</a>
       </form>` : `
       <h2>Controlla l'email</h2>
       <p class="muted" style="margin:0">Abbiamo scritto a <b>${esc(email)}</b>. Apri l'email e tocca il link per entrare. Se nell'email trovi un codice, scrivilo qui sotto.</p>
@@ -300,7 +306,7 @@ async function renderJoin() {
       <p class="hint">Solo il nome: niente cognome dei bambini.</p></div>
     <label style="display:flex;gap:10px;align-items:flex-start;font-size:13px">
       <input type="checkbox" id="rules" required style="width:20px;height:20px;margin-top:2px">
-      <span>Accetto le regole: rispetto, niente attività commerciali, niente foto di bambini senza permesso. Dopo 3 segnalazioni l'account viene sospeso.</span>
+      <span>Accetto le regole (rispetto, niente attività commerciali, niente foto di bambini senza permesso; dopo 3 segnalazioni l'account viene sospeso) e ho letto l'<a href="#/privacy" target="_blank">informativa privacy</a>.</span>
     </label>
     <p class="error" id="err" hidden></p>
     <button class="btn block big">Entra nella sezione</button>
@@ -506,6 +512,44 @@ async function renderStartClass(hasProfile) {
   };
 }
 
+// Informativa privacy (si apre anche senza essere iscritti)
+const PRIVACY_HTML = `
+  <p style="margin:0"><b>Chi tratta i dati.</b> Titolare è Lisa Mennillo, che ha creato e gestisce Vicini di Banco. Contatto: <a href="mailto:vicinidibanco.app@gmail.com">vicinidibanco.app@gmail.com</a>.</p>
+  <p style="margin:0"><b>Quali dati.</b> La tua email (solo per entrare, non la vede nessuno); il nome che scegli e chi sei per il bambino (genitore, nonno…); la sezione e la scuola; gli annunci, le risposte e le segnalazioni che scrivi; quando usi "Chi è al parco", il luogo e l'ora fino a cui ci sei, che si cancellano da soli; se attivi le notifiche, un codice tecnico del telefono; alcuni dati tecnici per risolvere problemi (per esempio il tipo di browser).</p>
+  <p style="margin:0"><b>Cosa non chiediamo.</b> Niente cognomi dei bambini, niente foto, niente numeri di telefono, niente dati di pagamento.</p>
+  <p style="margin:0"><b>Perché.</b> Solo per far funzionare l'app: farti entrare, mostrare annunci e "Chi è al parco" alle famiglie della tua scuola, mandarti le notifiche che hai attivato, tenere fuori chi non è della scuola. La base è il tuo consenso e l'uso del servizio che chiedi. Nessuna pubblicità, nessuna vendita o cessione dei dati.</p>
+  <p style="margin:0"><b>Chi li vede.</b> Gli annunci li vede chi scegli (classe, scuola o città); "Chi è al parco" solo le famiglie della tua scuola già confermate; le risposte solo tu e chi ha pubblicato l'annuncio. L'amministratrice vede i dati necessari a gestire segnalazioni e sospensioni.</p>
+  <p style="margin:0"><b>Fornitori tecnici.</b> I dati sono conservati da Supabase (database e accesso); l'app è pubblicata tramite GitHub; le email partono da Gmail (Google); le notifiche passano dai servizi di Google, Apple o del browser. Trattano i dati solo per far funzionare il servizio.</p>
+  <p style="margin:0"><b>Per quanto.</b> Finché tieni l'account. "Chi è al parco" sparisce all'ora che scegli. Puoi cancellare l'account in ogni momento dal Profilo: si cancellano profilo, annunci, risposte e notifiche.</p>
+  <p style="margin:0"><b>I tuoi diritti.</b> Puoi chiedere di vedere, correggere o cancellare i tuoi dati, o opporti al loro uso, scrivendo all'indirizzo sopra. Puoi anche rivolgerti al Garante per la protezione dei dati personali.</p>
+  <p class="muted" style="margin:0">Ultimo aggiornamento: 4 dicembre 2026.</p>`;
+
+function renderPrivacy() {
+  app.innerHTML = `
+  <header class="top"><div><h1>Privacy</h1><p class="sub">Come usiamo i tuoi dati, in parole semplici.</p></div></header>
+  <div class="card stack" style="margin-top:14px;font-size:15px">${PRIVACY_HTML}
+    <button class="btn block" id="back">Torna all'app</button>
+  </div>
+  ${COPYRIGHT}`;
+  document.getElementById('back').onclick = () => { location.hash = me ? '#/profilo' : ''; start(); };
+}
+
+// Chi era già iscritto prima dell'informativa la accetta una volta
+function renderPrivacyConsent() {
+  app.innerHTML = `
+  <header class="top"><div><h1>Una cosa veloce</h1><p class="sub">Abbiamo aggiunto l'informativa privacy.</p></div></header>
+  <div class="card stack" style="margin-top:14px;font-size:15px">${PRIVACY_HTML}
+    <button class="btn block big" id="ok">Ho letto e accetto</button>
+    <button class="btn ghost" id="out">Non accetto, esci</button>
+  </div>`;
+  document.getElementById('ok').onclick = async () => {
+    const { error } = await sb.rpc('accept_privacy');
+    if (error) return toast(friendlyError(error));
+    start();
+  };
+  document.getElementById('out').onclick = () => sb.auth.signOut();
+}
+
 function renderSuspended() {
   app.innerHTML = `
   <header class="top"><div><h1>Account sospeso</h1></div></header>
@@ -559,21 +603,21 @@ const markSeen = (id) => { try { localStorage.setItem(SEEN_KEY, JSON.stringify([
 
 async function loadArrivals() {
   const box = document.getElementById('arrivals');
-  if (!box) return;
+  if (!box || !me || me.trusted === false) return;
   const { data, error } = await sb.rpc('new_arrivals');
   if (error || !data) return;
   const seen = seenArrivals();
-  const list = data.filter((a) => !a.flagged && !seen.includes(a.id))
+  const list = data.filter((a) => !a.flagged && !a.vouched && !seen.includes(a.id))
     .sort((x, y) => new Date(y.joined_at) - new Date(x.joined_at));
   if (!list.length) { box.innerHTML = ''; return; }
   box.innerHTML = `
     <section class="card stack" aria-labelledby="arr-t">
       <div class="row"><h2 id="arr-t">Nuovi arrivati</h2><span class="pill">${list.length}</span></div>
-      <p class="muted" style="margin:0">Conosci queste persone? Se non sai chi è qualcuno, dillo: con due risposte così l'account viene sospeso e controllato.</p>
+      <p class="muted" style="margin:0">Conosci queste persone? Con un "Conosco" vedono anche Chi è al parco. Se non sai chi è qualcuno, dillo: con due risposte così l'account viene sospeso e controllato.</p>
       <ul class="park-list" style="margin:0">${list.map((a) => `
         <li style="flex-wrap:wrap">
           <span class="avatar" aria-hidden="true">${initial(a.name)}</span>
-          <span class="grow"><b>${esc(a.name)}</b>${relTag(a.relation)}<br>
+          <span class="grow"><b>${esc(a.name)}</b>${relTag(a.relation)}${a.trusted ? '' : ' <span class="tag">da confermare</span>'}<br>
             <span class="muted" style="font-size:13px">${esc(a.section)}${a.invited_by ? ' · invito di ' + esc(a.invited_by) : ''}</span></span>
           <span style="flex-basis:100%;display:flex;gap:6px;justify-content:flex-end;margin-top:6px">
             <button class="btn small ghost" data-know="${a.id}">Conosco</button>
@@ -581,7 +625,14 @@ async function loadArrivals() {
           </span>
         </li>`).join('')}</ul>
     </section>`;
-  box.querySelectorAll('[data-know]').forEach((b) => b.onclick = () => { markSeen(b.dataset.know); loadArrivals(); });
+  box.querySelectorAll('[data-know]').forEach((b) => b.onclick = async () => {
+    b.disabled = true;
+    const { error: e } = await sb.rpc('vouch', { p_target: b.dataset.know });
+    if (e) { b.disabled = false; return toast(friendlyError(e)); }
+    markSeen(b.dataset.know);
+    toast('Grazie! Ora vede anche Chi è al parco.');
+    loadArrivals();
+  });
   box.querySelectorAll('[data-unknown]').forEach((b) => b.onclick = async () => {
     b.disabled = true;
     const { error: e } = await sb.rpc('flag_unknown', { p_target: b.dataset.unknown });
@@ -594,6 +645,12 @@ async function loadArrivals() {
 
 async function loadParkCard() {
   const box = document.getElementById('park');
+  if (me && me.trusted === false) {
+    if (box) box.innerHTML = `
+      <div class="row"><h2 id="parco-t">Chi è al parco</h2><span class="pill grey">IN ATTESA</span></div>
+      <p class="muted" style="margin:8px 0 0">Per la sicurezza dei bambini, "Chi è al parco" si vede appena un'altra famiglia della tua sezione conferma di conoscerti (tocca "Conosco" nei Nuovi arrivati). Di solito succede in poche ore.</p>`;
+    return;
+  }
   const { data, error } = await sb.from('park_checkins')
     .select('id, place, until, author_id, author:author_id(display_name, relation)')
     .gt('until', new Date().toISOString())
@@ -718,7 +775,7 @@ function renderNew() {
   const scopeNote = {
     classe: mySections().length > 1 ? 'Lo vedono solo le famiglie della sezione scelta sopra.' : 'Lo vedono solo le famiglie della tua classe.',
     scuola: 'Lo vedono tutte le famiglie della tua scuola.',
-    citta: `Lo vedono le famiglie di tutte le scuole di ${me.city}.`,
+    citta: `Lo vedono le famiglie di tutte le scuole di ${esc(me.city)}.`,
   };
   app.innerHTML = `
   ${backHeader('Nuovo annuncio')}
@@ -959,11 +1016,25 @@ function renderProfile() {
       </form>
     </section>
     <button class="btn ghost" id="out">Esci dall'app</button>
+    <section class="card stack">
+      <h2>I tuoi dati</h2>
+      <p class="muted" style="margin:0">Leggi l'<a href="#/privacy">informativa privacy</a>. Puoi cancellare il tuo account quando vuoi: spariscono anche i tuoi annunci, le risposte e le notifiche.</p>
+      ${me.role === 'admin' ? '' : '<button class="btn ghost block" id="delAcc">Cancella il mio account</button>'}
+    </section>
     ${COPYRIGHT}
   </div>
   ${nav('#/profilo')}`;
 
   document.getElementById('out').onclick = () => sb.auth.signOut();
+  const del = document.getElementById('delAcc');
+  if (del) del.onclick = async () => {
+    if (del.dataset.sure !== '1') { del.dataset.sure = '1'; del.textContent = 'Sicura? Tocca di nuovo: non si torna indietro'; return; }
+    del.disabled = true;
+    const { error } = await sb.rpc('delete_my_account');
+    if (error) { del.disabled = false; return toast(friendlyError(error)); }
+    await sb.auth.signOut();
+    toast('Account cancellato. Grazie per aver provato Vicini di Banco.');
+  };
 
   let isec = mySections()[0].id;
   bindChips('isec', (v) => { isec = v; });
