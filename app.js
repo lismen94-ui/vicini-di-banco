@@ -886,71 +886,102 @@ const b64ToU8 = (s) => {
   return Uint8Array.from(raw, (c) => c.charCodeAt(0));
 };
 
-async function pushState() {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-    return isIOS() && !isStandalone() ? 'ios-browser' : 'unsupported';
-  }
+// Aspetta una promessa ma non all'infinito
+const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))]);
+
+function pushSupport() {
   if (isIOS() && !isStandalone()) return 'ios-browser';
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return 'unsupported';
   if (Notification.permission === 'denied') return 'denied';
-  const reg = await navigator.serviceWorker.ready;
-  const sub = await reg.pushManager.getSubscription();
-  if (!sub) return 'off';
-  // Il telefono è iscritto: controllo che lo sappia anche il database (se no lo risalvo)
-  const ok = await savePushSub(sub);
-  return ok ? 'on' : 'off';
+  return 'ok';
+}
+
+// Il "motore" delle notifiche (service worker): lo registro io e aspetto che sia pronto, max 10 secondi
+async function pushReg() {
+  let reg = await navigator.serviceWorker.getRegistration();
+  if (!reg) reg = await navigator.serviceWorker.register('sw.js');
+  if (reg.active) return reg;
+  return withTimeout(navigator.serviceWorker.ready, 10000, "il servizio dell'app non è partito: chiudi l'app e riaprila");
 }
 
 async function savePushSub(sub) {
   const j = sub.toJSON();
   const { error } = await sb.from('push_subscriptions')
     .upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth }, { onConflict: 'endpoint' });
-  if (error) { console.warn('push save', error); pushLastError = error.message || String(error); return false; }
-  return true;
+  if (error) throw new Error(`salvataggio: ${error.message || error}`);
 }
-let pushLastError = '';
 
 async function setupPushCard() {
   const btn = document.getElementById('pushBtn');
   const txt = document.getElementById('pushTxt');
   if (!btn) return;
-  const st = await pushState();
-  const msgs = {
-    unsupported: 'Questo telefono o browser non supporta le notifiche.',
-    'ios-browser': "Su iPhone le notifiche funzionano solo con l'app installata sulla schermata Home: installala e apri questa pagina da lì.",
-    denied: 'Hai bloccato le notifiche per questa app: riattivale dalle impostazioni del telefono.',
+  const OFF_TXT = 'Ricevi un avviso sul telefono quando qualcuno risponde a un tuo annuncio o entra con il tuo invito.';
+  const ON_TXT = 'Notifiche attive su questo telefono.';
+  const show = (on) => {
+    btn.hidden = false; btn.disabled = false;
+    btn.textContent = on ? 'Disattiva le notifiche' : 'Attiva le notifiche';
+    btn.classList.toggle('ghost', on);
+    btn.dataset.on = on ? '1' : '';
+    txt.textContent = on ? ON_TXT : OFF_TXT;
   };
-  if (msgs[st]) { txt.textContent = msgs[st]; btn.hidden = true; return; }
-  btn.hidden = false;
-  btn.textContent = st === 'on' ? 'Disattiva le notifiche' : 'Attiva le notifiche';
-  btn.classList.toggle('ghost', st === 'on');
-  txt.textContent = st === 'on'
-    ? 'Notifiche attive: ti avvisiamo quando qualcuno risponde a un tuo annuncio.'
-    : 'Ricevi un avviso sul telefono quando qualcuno risponde a un tuo annuncio.';
+
+  const sup = pushSupport();
+  const msgs = {
+    unsupported: 'Questo browser non supporta le notifiche. Su Android apri l\'app con Chrome e installala.',
+    'ios-browser': "Su iPhone le notifiche funzionano solo con l'app installata sulla schermata Home: installala e apri questa pagina da lì.",
+    denied: 'Le notifiche per questa app sono bloccate: sbloccale dalle impostazioni del telefono (App → browser → Notifiche, oppure tieni premuta l\'icona dell\'app → Info app → Notifiche), poi riapri questa pagina.',
+  };
+  if (msgs[sup]) { txt.textContent = msgs[sup]; btn.hidden = true; return; }
+
+  // Il pulsante funziona subito, anche mentre controllo lo stato
+  show(false);
   btn.onclick = async () => {
+    const turnOff = btn.dataset.on === '1';
     btn.disabled = true;
+    btn.textContent = turnOff ? 'Disattivo…' : 'Attivo…';
     try {
-      const reg = await navigator.serviceWorker.ready;
-      if (st === 'on') {
+      if (turnOff) {
+        const reg = await pushReg();
         const sub = await reg.pushManager.getSubscription();
         if (sub) {
           await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
           await sub.unsubscribe();
         }
+        show(false);
         toast('Notifiche disattivate.');
-      } else {
-        if (await Notification.requestPermission() !== 'granted') { toast('Permesso non dato: niente notifiche.'); return; }
-        let sub = await reg.pushManager.getSubscription();
-        if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(VAPID_PUBLIC_KEY) });
-        if (!(await savePushSub(sub))) { toast(`Notifiche non salvate: ${pushLastError}`); return; }
-        toast('Notifiche attivate!');
+        return;
       }
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') {
+        show(false);
+        txt.textContent = perm === 'denied' ? msgs.denied : 'Serve il tuo permesso: tocca di nuovo e scegli "Consenti".';
+        return;
+      }
+      const reg = await pushReg();
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await withTimeout(
+          reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(VAPID_PUBLIC_KEY) }),
+          15000, 'il telefono non ha risposto: controlla la connessione e riprova');
+      }
+      await savePushSub(sub);
+      show(true);
+      // Notifica di prova, così si vede subito che funziona
+      reg.showNotification('Vicini di Banco', { body: 'Notifiche attive! Ti avviseremo qui.', icon: 'icon-192.png' }).catch(() => {});
+      toast('Notifiche attivate!');
     } catch (e) {
-      toast(`Notifiche non attivate: ${e && e.message ? e.message : e}`);
-    } finally {
-      btn.disabled = false;
-      setupPushCard();
+      show(turnOff);
+      txt.textContent = `Non ha funzionato: ${e && e.message ? e.message : e}. Riprova tra poco.`;
     }
   };
+
+  // Stato reale (senza bloccare il pulsante)
+  try {
+    if (Notification.permission !== 'granted') return;
+    const reg = await withTimeout(navigator.serviceWorker.getRegistration(), 5000, 'timeout');
+    const sub = reg && await reg.pushManager.getSubscription();
+    if (sub) { await savePushSub(sub); show(true); }
+  } catch { /* resta "Attiva" */ }
 }
 
 // ---------------------------------------------------------------------
