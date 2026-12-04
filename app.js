@@ -298,7 +298,7 @@ async function renderJoin() {
       <p class="hint">Solo il nome: niente cognome dei bambini.</p></div>
     <label style="display:flex;gap:10px;align-items:flex-start;font-size:13px">
       <input type="checkbox" id="rules" required style="width:20px;height:20px;margin-top:2px">
-      <span>Accetto le regole: rispetto, niente vendite, niente foto di bambini senza permesso. Dopo 3 segnalazioni l'account viene sospeso.</span>
+      <span>Accetto le regole: rispetto, niente attività commerciali, niente foto di bambini senza permesso. Dopo 3 segnalazioni l'account viene sospeso.</span>
     </label>
     <p class="error" id="err" hidden></p>
     <button class="btn block big">Entra nella sezione</button>
