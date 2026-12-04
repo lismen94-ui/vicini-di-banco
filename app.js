@@ -991,7 +991,7 @@ async function setupPushCard() {
         show(false); toast('Notifiche disattivate.'); pushLog('disattivate ok');
         return;
       }
-      const perm = await step(1, 'permesso', Notification.requestPermission(), 60000);
+      const perm = await step(1, 'permesso', Notification.requestPermission(), 30000);
       pushLog(`permesso: ${perm}`);
       if (perm !== 'granted') {
         show(false);
@@ -1013,7 +1013,9 @@ async function setupPushCard() {
       const m = e && e.message ? e.message : String(e);
       pushLog(`ERRORE (${stepName}): ${m}`);
       show(turnOff);
-      txt.textContent = `Non ha funzionato: ${m}.`;
+      txt.textContent = stepName === 'permesso' && /SamsungBrowser/i.test(navigator.userAgent)
+        ? 'Samsung Internet non ha mostrato la richiesta di permesso. Apri il link dell\'app con Chrome, installala da lì e attiva le notifiche (oppure in Samsung Internet: Impostazioni → Siti e download → Notifiche → consenti le richieste).'
+        : `Non ha funzionato: ${m}.`;
     }
   };
 
