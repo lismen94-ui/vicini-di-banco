@@ -357,6 +357,7 @@ async function renderBoard() {
     <div><h1>Vicini di Banco</h1><p class="sub">${esc(sectionsLabel())}</p></div>
   </header>
   <div class="stack" style="margin-top:8px">
+    <div id="arrivals"></div>
     <section class="card" aria-labelledby="parco-t" id="park">
       <div class="row"><h2 id="parco-t">Chi è al parco</h2><span class="pill grey">…</span></div>
     </section>
@@ -377,6 +378,48 @@ async function renderBoard() {
   });
   loadParkCard();
   loadFeed();
+  loadArrivals();
+}
+
+// Nuovi arrivati nelle mie sezioni: ognuno può dire "Conosco" o "Non so chi è".
+// Due "Non so chi è" dalla stessa sezione sospendono l'account e avvisano l'amministratrice.
+const SEEN_KEY = 'vdb_arrivi_visti';
+const seenArrivals = () => { try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '[]'); } catch { return []; } };
+const markSeen = (id) => { try { localStorage.setItem(SEEN_KEY, JSON.stringify([...new Set([...seenArrivals(), id])].slice(-300))); } catch { /* niente */ } };
+
+async function loadArrivals() {
+  const box = document.getElementById('arrivals');
+  if (!box) return;
+  const { data, error } = await sb.rpc('new_arrivals');
+  if (error || !data) return;
+  const seen = seenArrivals();
+  const list = data.filter((a) => !a.flagged && !seen.includes(a.id))
+    .sort((x, y) => new Date(y.joined_at) - new Date(x.joined_at));
+  if (!list.length) { box.innerHTML = ''; return; }
+  box.innerHTML = `
+    <section class="card stack" aria-labelledby="arr-t">
+      <div class="row"><h2 id="arr-t">Nuovi arrivati</h2><span class="pill">${list.length}</span></div>
+      <p class="muted" style="margin:0">Conosci queste persone? Se non sai chi è qualcuno, dillo: con due risposte così l'account viene sospeso e controllato.</p>
+      <ul class="park-list" style="margin:0">${list.map((a) => `
+        <li style="flex-wrap:wrap">
+          <span class="avatar" aria-hidden="true">${initial(a.name)}</span>
+          <span class="grow"><b>${esc(a.name)}</b>${relTag(a.relation)}<br>
+            <span class="muted" style="font-size:13px">${esc(a.section)}${a.invited_by ? ' · invito di ' + esc(a.invited_by) : ''}</span></span>
+          <span style="flex-basis:100%;display:flex;gap:6px;justify-content:flex-end;margin-top:6px">
+            <button class="btn small ghost" data-know="${a.id}">Conosco</button>
+            <button class="btn small" data-unknown="${a.id}">Non so chi è</button>
+          </span>
+        </li>`).join('')}</ul>
+    </section>`;
+  box.querySelectorAll('[data-know]').forEach((b) => b.onclick = () => { markSeen(b.dataset.know); loadArrivals(); });
+  box.querySelectorAll('[data-unknown]').forEach((b) => b.onclick = async () => {
+    b.disabled = true;
+    const { error: e } = await sb.rpc('flag_unknown', { p_target: b.dataset.unknown });
+    if (e) { b.disabled = false; return toast(friendlyError(e)); }
+    markSeen(b.dataset.unknown);
+    toast('Grazie, segnalato. Se anche un altro genitore non sa chi è, l\'account viene sospeso.');
+    loadArrivals();
+  });
 }
 
 async function loadParkCard() {
