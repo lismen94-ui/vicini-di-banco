@@ -70,7 +70,6 @@ const icon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICO
 (function keepInviteFromUrl() {
   const p = new URLSearchParams(location.search);
   if (p.get('invito')) localStorage.setItem('vdb_invito', p.get('invito'));
-  if (p.get('classe')) localStorage.setItem('vdb_classe', p.get('classe'));
   if (p.get('invito') || p.get('classe')) history.replaceState(null, '', location.pathname + location.hash);
 })();
 
@@ -135,6 +134,7 @@ function renderLogin(step = 'email', email = '') {
     <h1>Vicini di Banco</h1>
     <p class="sub">Prestiti, regali e parco tra le famiglie della tua scuola.</p>
   </div></header>
+  <div id="invBanner"></div>
   <div class="card stack" style="margin-top:18px">
     ${step === 'email' ? `
       <h2>Entra</h2>
@@ -159,6 +159,7 @@ function renderLogin(step = 'email', email = '') {
   const f = document.getElementById('f');
   const err = document.getElementById('err');
   const showErr = (e) => { err.textContent = friendlyError(e); err.hidden = false; };
+  showInviteBanner();
 
   if (step === 'email') {
     f.onsubmit = async (e) => {
@@ -191,29 +192,47 @@ function renderLogin(step = 'email', email = '') {
 // Iscrizione alla classe (codice classe + invito)
 // ---------------------------------------------------------------------
 
-function renderJoin() {
+async function inviteInfo() {
+  const t = localStorage.getItem('vdb_invito');
+  if (!t) return null;
+  const { data } = await sb.rpc('invite_info', { p_token: t });
+  return data || null;
+}
+
+async function showInviteBanner() {
+  const info = await inviteInfo();
+  const box = document.getElementById('invBanner');
+  if (!box || !info) return;
+  box.innerHTML = `<div class="card" style="margin-top:14px;background:var(--yellow)">
+    <p style="margin:0;font-weight:800">Sei stato invitato in:</p>
+    <p style="margin:4px 0 0;font-family:var(--hand);font-size:24px;line-height:1.1">${esc(info.school)} · ${esc(info.class)}</p>
+  </div>`;
+}
+
+async function renderJoin() {
   const invito = localStorage.getItem('vdb_invito') || '';
-  const classe = localStorage.getItem('vdb_classe') || '';
+  const info = await inviteInfo();
   app.innerHTML = `
   <header class="top"><div>
     <h1>Benvenuto!</h1>
-    <p class="sub">Ultimo passo: entra nella tua classe.</p>
+    <p class="sub">Ultimo passo: entra nella tua sezione.</p>
   </div></header>
   <form id="f" class="card stack" style="margin-top:18px">
+    ${info ? `
+      <div class="reply" style="background:var(--yellow)"><b>Stai entrando in:</b><br>
+        <span style="font-family:var(--hand);font-size:24px;line-height:1.1">${esc(info.school)} · ${esc(info.class)}</span></div>` : `
+      <p class="muted" style="margin:0">Per entrare ti serve l'invito di un genitore della tua sezione. Apri il link che ti ha mandato, oppure incolla qui il link o il codice invito.</p>
+      <div class="field"><label for="invito">Link o codice invito</label>
+        <input class="input" id="invito" required value="${esc(invito)}"></div>`}
     <div class="field"><label for="name">Come ti chiamano gli altri genitori?</label>
       <input class="input" id="name" required minlength="2" maxlength="40" placeholder="Es. Giulia, mamma di Leo">
       <p class="hint">Solo il nome: niente cognome dei bambini.</p></div>
-    <div class="field"><label for="classe">Codice della classe</label>
-      <input class="input" id="classe" required autocapitalize="characters" value="${esc(classe)}"></div>
-    <div class="field"><label for="invito">Codice invito</label>
-      <input class="input" id="invito" required value="${esc(invito)}">
-      <p class="hint">Te lo dà un genitore già iscritto, con il suo link di invito.</p></div>
     <label style="display:flex;gap:10px;align-items:flex-start;font-size:13px">
       <input type="checkbox" id="rules" required style="width:20px;height:20px;margin-top:2px">
       <span>Accetto le regole: rispetto, niente vendite, niente foto di bambini senza permesso. Dopo 3 segnalazioni l'account viene sospeso.</span>
     </label>
     <p class="error" id="err" hidden></p>
-    <button class="btn block big">Entra nella classe</button>
+    <button class="btn block big">Entra nella sezione</button>
     <button type="button" class="linkbtn quiet" id="out">Esci</button>
   </form>`;
   document.getElementById('out').onclick = () => sb.auth.signOut();
@@ -221,9 +240,12 @@ function renderJoin() {
   f.onsubmit = async (e) => {
     e.preventDefault();
     const btn = f.querySelector('.btn'); btn.disabled = true;
-    const { error } = await sb.rpc('join_class', {
-      p_code: document.getElementById('classe').value,
-      p_token: document.getElementById('invito').value,
+    const field = document.getElementById('invito');
+    let token = field ? field.value.trim() : invito;
+    const m = token.match(/invito=([^&\s]+)/);
+    if (m) token = decodeURIComponent(m[1]);
+    const { error } = await sb.rpc('join_with_invite', {
+      p_token: token,
       p_name: document.getElementById('name').value,
     });
     btn.disabled = false;
@@ -608,7 +630,7 @@ function renderProfile() {
     ev.target.disabled = false;
     if (error) return toast(friendlyError(error));
     const row = Array.isArray(data) ? data[0] : data;
-    const link = `${location.origin}${location.pathname}?classe=${encodeURIComponent(row.join_code)}&invito=${encodeURIComponent(row.token)}`;
+    const link = `${location.origin}${location.pathname}?invito=${encodeURIComponent(row.token)}`;
     const text = `Ciao! Ti invito su Vicini di Banco, l'app della nostra classe per prestiti, regali e parco: ${link}`;
     document.getElementById('invOut').innerHTML = `
       <div class="reply" style="word-break:break-all">${esc(link)}</div>
