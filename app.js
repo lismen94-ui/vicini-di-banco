@@ -107,6 +107,14 @@ function route() {
 }
 
 window.addEventListener('hashchange', route);
+// Si aggiorna da sola: quando riapri l'app e ogni 30 secondi per "Chi è al parco"
+document.addEventListener('visibilitychange', () => {
+  // solo sulla bacheca: nelle altre pagine non cancelliamo quello che stai scrivendo
+  if (document.visibilityState === 'visible' && me && me.status === 'active' && document.getElementById('park')) renderBoard();
+});
+setInterval(() => {
+  if (me && document.visibilityState === 'visible' && document.getElementById('park')) loadParkCard();
+}, 30000);
 sb.auth.onAuthStateChange((event) => {
   if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') start();
 });
