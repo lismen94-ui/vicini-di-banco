@@ -1,0 +1,635 @@
+// Vicini di Banco — logica dell'app (JavaScript semplice, nessun framework)
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const app = document.getElementById('app');
+const dialog = document.getElementById('dialog');
+const toastEl = document.getElementById('toast');
+
+let me = null;        // il mio profilo (my_context)
+let session = null;
+let feedFilter = 'tutto';
+
+// ---------------------------------------------------------------------
+// Utilità
+// ---------------------------------------------------------------------
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+));
+
+function toast(msg) {
+  toastEl.textContent = msg;
+  toastEl.hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => { toastEl.hidden = true; }, 3500);
+}
+
+function friendlyError(err) {
+  const m = (err && (err.message || err.error_description)) || String(err);
+  if (/duplicate key.*reports/i.test(m)) return 'Hai già segnalato questa persona.';
+  if (/rate limit|too many/i.test(m)) return 'Troppi tentativi: riprova tra qualche minuto.';
+  if (/Failed to fetch|NetworkError/i.test(m)) return 'Connessione assente. Riprova.';
+  if (/Token has expired|invalid.*otp|otp.*invalid/i.test(m)) return 'Codice sbagliato o scaduto.';
+  return m;
+}
+
+function timeAgo(iso) {
+  const min = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  if (min < 1) return 'ora';
+  if (min < 60) return `${min} min fa`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `${h} ${h === 1 ? 'ora' : 'ore'} fa`;
+  const d = Math.round(h / 24);
+  return d === 1 ? 'ieri' : `${d} giorni fa`;
+}
+
+const hhmm = (iso) => new Date(iso).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+const initial = (name) => esc((name || '?').trim().charAt(0).toUpperCase());
+
+const KIND = {
+  cerco: { label: 'CERCO IN PRESTITO', short: 'Cerco', hint: 'in prestito', what: 'Cosa ti serve?', ph: 'Es. seggiolino auto' },
+  presto: { label: 'PRESTO', short: 'Presto', hint: 'una cosa mia', what: 'Cosa presti?', ph: 'Es. lettino da campeggio' },
+  regalo: { label: 'REGALO', short: 'Regalo', hint: 'non mi serve più', what: 'Cosa regali?', ph: 'Es. grembiuli taglia 4 anni' },
+};
+const SCOPE = { classe: 'Classe', scuola: 'Scuola', citta: 'Città' };
+const WHEN = { oggi: 'Oggi', domani: 'Domani', settimana: 'Questa settimana' };
+
+const ICON = {
+  home: '<path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  pin: '<path d="M12 21s-7-5.5-7-11a7 7 0 0 1 14 0c0 5.5-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  back: '<path d="M15 18l-6-6 6-6"/>',
+};
+const icon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
+
+// Codici arrivati da un link di invito (?invito=...&classe=...)
+(function keepInviteFromUrl() {
+  const p = new URLSearchParams(location.search);
+  if (p.get('invito')) sessionStorage.setItem('vdb_invito', p.get('invito'));
+  if (p.get('classe')) sessionStorage.setItem('vdb_classe', p.get('classe'));
+  if (p.get('invito') || p.get('classe')) history.replaceState(null, '', location.pathname + location.hash);
+})();
+
+// ---------------------------------------------------------------------
+// Avvio e navigazione
+// ---------------------------------------------------------------------
+
+async function start() {
+  const { data } = await sb.auth.getSession();
+  session = data.session;
+  if (!session) return renderLogin();
+
+  const { data: ctx, error } = await sb.rpc('my_context');
+  if (error) { app.innerHTML = `<p class="error">${esc(friendlyError(error))}</p>`; return; }
+  me = ctx;
+  if (!me) return renderJoin();
+  if (me.status === 'suspended') return renderSuspended();
+  route();
+}
+
+function route() {
+  if (!me || me.status !== 'active') return;
+  const h = location.hash || '#/bacheca';
+  if (h.startsWith('#/nuovo')) return renderNew();
+  if (h.startsWith('#/parco')) return renderPark();
+  if (h.startsWith('#/miei')) return renderMine();
+  if (h.startsWith('#/profilo')) return renderProfile();
+  return renderBoard();
+}
+
+window.addEventListener('hashchange', route);
+sb.auth.onAuthStateChange((event) => {
+  if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') start();
+});
+
+function nav(active) {
+  const item = (hash, ic, label) =>
+    `<a href="${hash}" ${active === hash ? 'aria-current="page"' : ''}>${icon(ic)}${label}</a>`;
+  return `<nav class="nav" aria-label="Navigazione">
+    ${item('#/bacheca', 'home', 'Bacheca')}
+    ${item('#/parco', 'pin', 'Parco')}
+    <a href="#/nuovo" class="fab" aria-label="Nuovo annuncio">${icon('plus')}</a>
+    ${item('#/miei', 'list', 'I miei')}
+    ${item('#/profilo', 'user', 'Profilo')}
+  </nav>`;
+}
+
+function backHeader(title) {
+  return `<header class="top-back">
+    <a href="#/bacheca" class="round" aria-label="Torna alla bacheca">${icon('back')}</a>
+    <h1 style="font-size:34px">${esc(title)}</h1>
+  </header>`;
+}
+
+// ---------------------------------------------------------------------
+// Accesso (email + codice a 6 cifre, senza password)
+// ---------------------------------------------------------------------
+
+function renderLogin(step = 'email', email = '') {
+  app.innerHTML = `
+  <header class="top"><div>
+    <h1>Vicini di Banco</h1>
+    <p class="sub">Prestiti, regali e parco tra le famiglie della tua scuola.</p>
+  </div></header>
+  <div class="card stack" style="margin-top:18px">
+    ${step === 'email' ? `
+      <h2>Entra</h2>
+      <p class="muted" style="margin:0">Ti mandiamo un codice via email. Niente password da ricordare.</p>
+      <form id="f" class="stack">
+        <div class="field"><label for="email">La tua email</label>
+          <input class="input" id="email" type="email" autocomplete="email" required value="${esc(email)}"></div>
+        <p class="error" id="err" hidden></p>
+        <button class="btn block big">Mandami il codice</button>
+      </form>` : `
+      <h2>Controlla l'email</h2>
+      <p class="muted" style="margin:0">Abbiamo scritto a <b>${esc(email)}</b>. Inserisci il codice che trovi nel messaggio.</p>
+      <form id="f" class="stack">
+        <div class="field"><label for="code">Codice</label>
+          <input class="input" id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" required></div>
+        <p class="error" id="err" hidden></p>
+        <button class="btn block big">Entra</button>
+        <button type="button" class="linkbtn quiet" id="again">Cambia email o rimanda il codice</button>
+      </form>`}
+  </div>`;
+
+  const f = document.getElementById('f');
+  const err = document.getElementById('err');
+  const showErr = (e) => { err.textContent = friendlyError(e); err.hidden = false; };
+
+  if (step === 'email') {
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = f.querySelector('button'); btn.disabled = true;
+      const mail = document.getElementById('email').value.trim();
+      const { error } = await sb.auth.signInWithOtp({
+        email: mail,
+        options: { emailRedirectTo: location.origin + location.pathname },
+      });
+      btn.disabled = false;
+      if (error) return showErr(error);
+      renderLogin('code', mail);
+    };
+  } else {
+    document.getElementById('again').onclick = () => renderLogin('email', email);
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = f.querySelector('button'); btn.disabled = true;
+      const token = document.getElementById('code').value.trim();
+      const { error } = await sb.auth.verifyOtp({ email, token, type: 'email' });
+      btn.disabled = false;
+      if (error) return showErr(error);
+      // onAuthStateChange → start()
+    };
+  }
+}
+
+// ---------------------------------------------------------------------
+// Iscrizione alla classe (codice classe + invito)
+// ---------------------------------------------------------------------
+
+function renderJoin() {
+  const invito = sessionStorage.getItem('vdb_invito') || '';
+  const classe = sessionStorage.getItem('vdb_classe') || '';
+  app.innerHTML = `
+  <header class="top"><div>
+    <h1>Benvenuto!</h1>
+    <p class="sub">Ultimo passo: entra nella tua classe.</p>
+  </div></header>
+  <form id="f" class="card stack" style="margin-top:18px">
+    <div class="field"><label for="name">Come ti chiamano gli altri genitori?</label>
+      <input class="input" id="name" required minlength="2" maxlength="40" placeholder="Es. Giulia, mamma di Leo">
+      <p class="hint">Solo il nome: niente cognome dei bambini.</p></div>
+    <div class="field"><label for="classe">Codice della classe</label>
+      <input class="input" id="classe" required autocapitalize="characters" value="${esc(classe)}"></div>
+    <div class="field"><label for="invito">Codice invito</label>
+      <input class="input" id="invito" required value="${esc(invito)}">
+      <p class="hint">Te lo dà un genitore già iscritto, con il suo link di invito.</p></div>
+    <label style="display:flex;gap:10px;align-items:flex-start;font-size:13px">
+      <input type="checkbox" id="rules" required style="width:20px;height:20px;margin-top:2px">
+      <span>Accetto le regole: rispetto, niente vendite, niente foto di bambini senza permesso. Dopo 3 segnalazioni l'account viene sospeso.</span>
+    </label>
+    <p class="error" id="err" hidden></p>
+    <button class="btn block big">Entra nella classe</button>
+    <button type="button" class="linkbtn quiet" id="out">Esci</button>
+  </form>`;
+  document.getElementById('out').onclick = () => sb.auth.signOut();
+  const f = document.getElementById('f');
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = f.querySelector('.btn'); btn.disabled = true;
+    const { error } = await sb.rpc('join_class', {
+      p_code: document.getElementById('classe').value,
+      p_token: document.getElementById('invito').value,
+      p_name: document.getElementById('name').value,
+    });
+    btn.disabled = false;
+    if (error) {
+      const err = document.getElementById('err');
+      err.textContent = friendlyError(error); err.hidden = false; return;
+    }
+    sessionStorage.removeItem('vdb_invito'); sessionStorage.removeItem('vdb_classe');
+    location.hash = '#/bacheca';
+    start();
+  };
+}
+
+function renderSuspended() {
+  app.innerHTML = `
+  <header class="top"><div><h1>Account sospeso</h1></div></header>
+  <div class="card stack" style="margin-top:18px">
+    <p style="margin:0">Il tuo account ha ricevuto diverse segnalazioni ed è sospeso finché un referente non lo controlla.</p>
+    <p class="muted" style="margin:0">Se pensi sia un errore, parlane con il referente della tua scuola.</p>
+    <button class="btn ghost" id="out">Esci</button>
+  </div>`;
+  document.getElementById('out').onclick = () => sb.auth.signOut();
+}
+
+// ---------------------------------------------------------------------
+// Bacheca
+// ---------------------------------------------------------------------
+
+async function renderBoard() {
+  app.innerHTML = `
+  <header class="top">
+    <div><h1>Vicini di Banco</h1><p class="sub">${esc(me.class)} · ${esc(me.school)}</p></div>
+  </header>
+  <div class="stack" style="margin-top:8px">
+    <section class="card" aria-labelledby="parco-t" id="park">
+      <div class="row"><h2 id="parco-t">Chi è al parco</h2><span class="pill grey">…</span></div>
+    </section>
+    <div class="row"><h2>Bacheca</h2><span class="muted">Classe · Scuola · Città</span></div>
+    <div class="chips" role="group" aria-label="Filtra annunci">
+      ${['tutto', 'cerco', 'presto', 'regalo'].map((k) =>
+        `<button class="chip" data-f="${k}" aria-pressed="${feedFilter === k}">${
+          k === 'tutto' ? 'Tutto' : k === 'cerco' ? 'Cerco' : k === 'presto' ? 'Prestiti' : 'Regali'}</button>`).join('')}
+    </div>
+    <div id="feed" class="postits"><p class="muted">Carico gli annunci…</p></div>
+  </div>
+  ${nav('#/bacheca')}`;
+
+  app.querySelectorAll('.chip').forEach((b) => b.onclick = () => {
+    feedFilter = b.dataset.f;
+    app.querySelectorAll('.chip').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    loadFeed();
+  });
+  loadParkCard();
+  loadFeed();
+}
+
+async function loadParkCard() {
+  const box = document.getElementById('park');
+  const { data, error } = await sb.from('park_checkins')
+    .select('id, place, until, author_id, author:author_id(display_name)')
+    .gt('until', new Date().toISOString())
+    .order('until', { ascending: true });
+  if (!box) return;
+  if (error) { box.insertAdjacentHTML('beforeend', `<p class="error">${esc(friendlyError(error))}</p>`); return; }
+  const n = data.length;
+  box.innerHTML = `
+    <div class="row"><h2 id="parco-t">Chi è al parco</h2>
+      <span class="pill ${n ? '' : 'grey'}">${n ? `${n} ADESSO` : 'NESSUNO'}</span></div>
+    ${n ? `<ul class="park-list">${data.map((c) => `
+      <li><span class="avatar" aria-hidden="true">${initial(c.author?.display_name)}</span>
+        <span class="grow"><b>${esc(c.author?.display_name || 'Un genitore')}</b> · ${esc(c.place)}</span>
+        <span class="time">fino alle ${hhmm(c.until)}</span></li>`).join('')}</ul>`
+      : '<p class="muted" style="margin:8px 0 10px">Per ora non c\'è nessuno. Sii il primo!</p>'}
+    <a class="btn block" href="#/parco">Sono al parco anch'io</a>`;
+}
+
+async function loadFeed() {
+  const feed = document.getElementById('feed');
+  let q = sb.from('posts')
+    .select('id, kind, title, details, needed_by, scope, created_at, author_id, author:author_id(display_name)')
+    .eq('status', 'aperto')
+    .gt('created_at', new Date(Date.now() - 30 * 864e5).toISOString())
+    .order('created_at', { ascending: false })
+    .limit(60);
+  if (feedFilter !== 'tutto') q = q.eq('kind', feedFilter);
+  const { data, error } = await q;
+  if (!feed) return;
+  if (error) { feed.innerHTML = `<p class="error">${esc(friendlyError(error))}</p>`; return; }
+  if (!data.length) {
+    feed.innerHTML = '<p class="empty">La bacheca è vuota. Attacca tu il primo foglietto con il +</p>';
+    return;
+  }
+  feed.innerHTML = data.map(postitHTML).join('');
+  feed.querySelectorAll('[data-reply]').forEach((b) => b.onclick = () => openReply(data.find((p) => p.id === b.dataset.reply)));
+  feed.querySelectorAll('[data-report]').forEach((b) => b.onclick = () => openReport(data.find((p) => p.id === b.dataset.report)));
+}
+
+function postitHTML(p) {
+  const mine = p.author_id === me.id;
+  const k = KIND[p.kind];
+  return `<article class="postit ${p.kind}">
+    <div class="row"><span class="kind">${k.label}</span>
+      <span class="meta">${SCOPE[p.scope]} · ${timeAgo(p.created_at)}</span></div>
+    <p class="title">${esc(p.title)}</p>
+    ${p.details ? `<p class="details">${esc(p.details)}</p>` : ''}
+    <div class="foot">
+      <span>${esc(p.author?.display_name || 'Un genitore')} · ${p.kind === 'cerco' ? 'serve' : 'disponibile'} ${WHEN[p.needed_by].toLowerCase()}</span>
+      <span class="spacer"></span>
+      ${mine ? '<a href="#/miei" class="linkbtn">È tuo · vedi risposte</a>' : `
+        <button class="linkbtn" data-reply="${p.id}">${p.kind === 'cerco' ? 'Ce l\'ho io' : p.kind === 'regalo' ? 'Lo prendo io' : 'Chiedi'}</button>
+        <button class="linkbtn quiet" data-report="${p.id}">Segnala</button>`}
+    </div>
+  </article>`;
+}
+
+// ---------------------------------------------------------------------
+// Finestre: risposta e segnalazione
+// ---------------------------------------------------------------------
+
+function openDialog(html, onSubmit) {
+  dialog.innerHTML = html;
+  dialog.showModal();
+  dialog.querySelector('[data-close]').onclick = () => dialog.close();
+  const f = dialog.querySelector('form');
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = f.querySelector('.btn:not(.ghost)'); btn.disabled = true;
+    const error = await onSubmit(f);
+    btn.disabled = false;
+    if (error) {
+      const err = f.querySelector('.error'); err.textContent = friendlyError(error); err.hidden = false;
+    } else dialog.close();
+  };
+}
+
+function openReply(p) {
+  if (!p) return;
+  openDialog(`<form class="stack">
+    <h2>Rispondi a ${esc(p.author?.display_name || 'questo genitore')}</h2>
+    <p class="muted" style="margin:0">«${esc(p.title)}»</p>
+    <div class="field"><label for="msg">Il tuo messaggio</label>
+      <textarea class="textarea" id="msg" required maxlength="300">${p.kind === 'cerco' ? 'Ce l\'ho io! ' : ''}</textarea>
+      <p class="hint">Lo legge solo chi ha pubblicato. Se vuoi, lascia il tuo numero per accordarvi.</p></div>
+    <p class="error" hidden></p>
+    <div class="row"><button type="button" class="btn ghost" data-close>Annulla</button><button class="btn">Invia</button></div>
+  </form>`, async (f) => {
+    const { error } = await sb.from('replies').insert({ post_id: p.id, message: f.querySelector('#msg').value.trim() });
+    if (!error) toast('Risposta inviata!');
+    return error;
+  });
+}
+
+function openReport(p) {
+  if (!p) return;
+  openDialog(`<form class="stack">
+    <h2>Segnala ${esc(p.author?.display_name || 'questo genitore')}</h2>
+    <p class="muted" style="margin:0">Usalo solo per comportamenti scorretti. Dopo 3 segnalazioni da persone diverse l'account viene sospeso e controllato.</p>
+    <div class="field"><label for="why">Cosa è successo?</label>
+      <textarea class="textarea" id="why" required minlength="3" maxlength="300"></textarea></div>
+    <p class="error" hidden></p>
+    <div class="row"><button type="button" class="btn ghost" data-close>Annulla</button><button class="btn">Invia segnalazione</button></div>
+  </form>`, async (f) => {
+    const { error } = await sb.from('reports').insert({ reported_id: p.author_id, reason: f.querySelector('#why').value.trim() });
+    if (!error) toast('Segnalazione inviata. Grazie.');
+    return error;
+  });
+}
+
+// ---------------------------------------------------------------------
+// Nuovo annuncio
+// ---------------------------------------------------------------------
+
+function renderNew() {
+  const st = { kind: 'cerco', when: 'domani', scope: 'scuola' };
+  const scopeNote = {
+    classe: 'Lo vedono solo i genitori della tua classe.',
+    scuola: 'Lo vedono tutti i genitori della tua scuola.',
+    citta: `Lo vedono le famiglie di tutte le scuole di ${me.city}.`,
+  };
+  app.innerHTML = `
+  ${backHeader('Nuovo annuncio')}
+  <form id="f" class="stack" style="margin-top:10px">
+    <fieldset><legend class="legend">Che tipo di annuncio?</legend>
+      <div class="types">${Object.entries(KIND).map(([k, v]) =>
+        `<button type="button" class="type ${k}" data-kind="${k}" aria-pressed="${k === st.kind}">
+          <span class="t">${v.short}</span><span class="h">${v.hint}</span></button>`).join('')}</div>
+    </fieldset>
+    <div class="field"><label for="title" id="what">${KIND[st.kind].what}</label>
+      <input class="input" id="title" required minlength="2" maxlength="80" placeholder="${KIND[st.kind].ph}"></div>
+    <div class="field"><label for="details">Dettagli <span class="opt">(facoltativo)</span></label>
+      <textarea class="textarea" id="details" maxlength="500" placeholder="Taglia, condizioni, dove si ritira…"></textarea></div>
+    <fieldset><legend class="legend" id="whenL">Quando ti serve?</legend>
+      <div class="chips">${Object.entries(WHEN).map(([k, v]) =>
+        `<button type="button" class="chip" data-when="${k}" aria-pressed="${k === st.when}">${v}</button>`).join('')}</div>
+    </fieldset>
+    <fieldset><legend class="legend">Chi lo vede?</legend>
+      <div class="seg">${Object.entries(SCOPE).map(([k, v]) =>
+        `<button type="button" data-scope="${k}" aria-pressed="${k === st.scope}">${k === 'citta' ? esc(me.city.split(' ')[0]) : v}</button>`).join('')}</div>
+      <p class="hint" id="scopeNote" style="margin-top:6px">${esc(scopeNote[st.scope])}</p>
+    </fieldset>
+    <p class="error" id="err" hidden></p>
+    <button class="btn block big">Attacca in bacheca</button>
+  </form>
+  ${nav('')}`;
+
+  const pick = (attr, key) => app.querySelectorAll(`[data-${attr}]`).forEach((b) => b.onclick = () => {
+    st[key] = b.dataset[attr];
+    app.querySelectorAll(`[data-${attr}]`).forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    if (key === 'kind') {
+      document.getElementById('what').textContent = KIND[st.kind].what;
+      document.getElementById('title').placeholder = KIND[st.kind].ph;
+      document.getElementById('whenL').textContent = st.kind === 'cerco' ? 'Quando ti serve?' : 'Disponibile da';
+    }
+    if (key === 'scope') document.getElementById('scopeNote').textContent = scopeNote[st.scope];
+  });
+  pick('kind', 'kind'); pick('when', 'when'); pick('scope', 'scope');
+
+  const f = document.getElementById('f');
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = f.querySelector('.btn.big'); btn.disabled = true;
+    const details = document.getElementById('details').value.trim();
+    const { error } = await sb.from('posts').insert({
+      kind: st.kind, title: document.getElementById('title').value.trim(),
+      details: details || null, needed_by: st.when, scope: st.scope,
+    });
+    btn.disabled = false;
+    if (error) { const err = document.getElementById('err'); err.textContent = friendlyError(error); err.hidden = false; return; }
+    toast('Annuncio attaccato in bacheca!');
+    location.hash = '#/bacheca';
+  };
+}
+
+// ---------------------------------------------------------------------
+// Sono al parco
+// ---------------------------------------------------------------------
+
+async function renderPark() {
+  const in1h = new Date(Date.now() + 60 * 60000);
+  const defTime = `${String(in1h.getHours()).padStart(2, '0')}:${String(in1h.getMinutes()).padStart(2, '0')}`;
+  app.innerHTML = `
+  ${backHeader('Sono al parco')}
+  <div class="stack" style="margin-top:10px">
+    <div id="mine"></div>
+    <form id="f" class="card stack">
+      <p class="muted" style="margin:0">Lo vedono solo i genitori della tua scuola, e sparisce da solo all'ora che scegli.</p>
+      <div class="field"><label for="place">Dove sei?</label>
+        <input class="input" id="place" list="places" required minlength="2" maxlength="60" placeholder="Es. Parco della Rotonda">
+        <datalist id="places"></datalist></div>
+      <div class="field"><label for="until">Fino a che ora?</label>
+        <input class="input" id="until" type="time" required value="${defTime}"></div>
+      <p class="error" id="err" hidden></p>
+      <button class="btn block big">Avvisa gli altri</button>
+    </form>
+  </div>
+  ${nav('#/parco')}`;
+
+  // Luoghi già usati, per suggerirli
+  const { data: recent } = await sb.from('park_checkins').select('place').order('created_at', { ascending: false }).limit(30);
+  const dl = document.getElementById('places');
+  if (dl && recent) dl.innerHTML = [...new Set(recent.map((r) => r.place))].map((p) => `<option value="${esc(p)}">`).join('');
+
+  // Il mio "sono al parco" ancora attivo
+  const { data: mine } = await sb.from('park_checkins').select('id, place, until')
+    .eq('author_id', me.id).gt('until', new Date().toISOString());
+  const box = document.getElementById('mine');
+  if (box && mine?.length) {
+    box.innerHTML = mine.map((c) => `<div class="card row">
+      <span>Sei a <b>${esc(c.place)}</b> fino alle ${hhmm(c.until)}</span>
+      <button class="btn small ghost" data-leave="${c.id}">Me ne vado</button></div>`).join('');
+    box.querySelectorAll('[data-leave]').forEach((b) => b.onclick = async () => {
+      const { error } = await sb.from('park_checkins').delete().eq('id', b.dataset.leave);
+      if (error) return toast(friendlyError(error));
+      toast('Ok, ti ho tolto dal parco.'); renderPark();
+    });
+  }
+
+  const f = document.getElementById('f');
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const err = document.getElementById('err');
+    const [h, m] = document.getElementById('until').value.split(':').map(Number);
+    const until = new Date(); until.setHours(h, m, 0, 0);
+    if (until <= new Date()) { err.textContent = 'Scegli un orario più tardi di adesso.'; err.hidden = false; return; }
+    const btn = f.querySelector('.btn'); btn.disabled = true;
+    const { error } = await sb.from('park_checkins').insert({
+      place: document.getElementById('place').value.trim(), until: until.toISOString(),
+    });
+    btn.disabled = false;
+    if (error) { err.textContent = friendlyError(error); err.hidden = false; return; }
+    toast('Fatto! Gli altri genitori ti vedono al parco.');
+    location.hash = '#/bacheca';
+  };
+}
+
+// ---------------------------------------------------------------------
+// I miei annunci (con le risposte ricevute)
+// ---------------------------------------------------------------------
+
+async function renderMine() {
+  app.innerHTML = `
+  <header class="top"><div><h1>I miei annunci</h1><p class="sub">E le risposte che hai ricevuto</p></div></header>
+  <div id="list" class="postits" style="margin-top:14px"><p class="muted">Carico…</p></div>
+  ${nav('#/miei')}`;
+  const { data, error } = await sb.from('posts')
+    .select('id, kind, title, details, needed_by, scope, status, created_at, replies(id, message, created_at, author:author_id(display_name))')
+    .eq('author_id', me.id)
+    .order('created_at', { ascending: false })
+    .limit(50);
+  const list = document.getElementById('list');
+  if (!list) return;
+  if (error) { list.innerHTML = `<p class="error">${esc(friendlyError(error))}</p>`; return; }
+  if (!data.length) { list.innerHTML = '<p class="empty">Non hai ancora pubblicato niente.</p>'; return; }
+  list.innerHTML = data.map((p) => `
+    <article class="postit ${p.kind}" style="${p.status === 'chiuso' ? 'opacity:.6' : ''}">
+      <div class="row"><span class="kind">${KIND[p.kind].label}${p.status === 'chiuso' ? ' · CHIUSO' : ''}</span>
+        <span class="meta">${SCOPE[p.scope]} · ${timeAgo(p.created_at)}</span></div>
+      <p class="title">${esc(p.title)}</p>
+      <div class="stack" style="gap:6px;margin-top:8px">
+        ${(p.replies || []).length ? p.replies
+          .sort((a, b) => a.created_at.localeCompare(b.created_at))
+          .map((r) => `<div class="reply"><b>${esc(r.author?.display_name || 'Un genitore')}</b> · ${timeAgo(r.created_at)}<br>${esc(r.message)}</div>`).join('')
+          : '<p class="muted" style="margin:0">Ancora nessuna risposta.</p>'}
+      </div>
+      <div class="foot"><span class="spacer"></span>
+        ${p.status === 'aperto'
+          ? `<button class="linkbtn" data-close-post="${p.id}">Risolto, togli dalla bacheca</button>`
+          : `<button class="linkbtn quiet" data-del="${p.id}">Elimina</button>`}
+      </div>
+    </article>`).join('');
+  list.querySelectorAll('[data-close-post]').forEach((b) => b.onclick = async () => {
+    const { error: e } = await sb.from('posts').update({ status: 'chiuso' }).eq('id', b.dataset.closePost);
+    if (e) return toast(friendlyError(e));
+    toast('Annuncio chiuso.'); renderMine();
+  });
+  list.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
+    const { error: e } = await sb.from('posts').delete().eq('id', b.dataset.del);
+    if (e) return toast(friendlyError(e));
+    renderMine();
+  });
+}
+
+// ---------------------------------------------------------------------
+// Profilo e inviti
+// ---------------------------------------------------------------------
+
+function renderProfile() {
+  app.innerHTML = `
+  <header class="top"><div><h1>${esc(me.name)}</h1>
+    <p class="sub">${esc(me.class)} · ${esc(me.school)} · ${esc(me.city)}</p></div></header>
+  <div class="stack" style="margin-top:14px">
+    <section class="card stack">
+      <h2>Invita un genitore</h2>
+      <p class="muted" style="margin:0">Invita solo persone che conosci: nell'app si vede chi ha invitato chi. Ogni invito vale una volta e scade dopo 14 giorni.</p>
+      <button class="btn block" id="inv">Crea un link di invito</button>
+      <div id="invOut"></div>
+    </section>
+    <section class="card stack">
+      <h2>Il tuo nome</h2>
+      <form id="nf" class="row">
+        <input class="input" id="nm" required minlength="2" maxlength="40" value="${esc(me.name)}" aria-label="Il tuo nome">
+        <button class="btn small">Salva</button>
+      </form>
+    </section>
+    <button class="btn ghost" id="out">Esci dall'app</button>
+  </div>
+  ${nav('#/profilo')}`;
+
+  document.getElementById('out').onclick = () => sb.auth.signOut();
+
+  document.getElementById('nf').onsubmit = async (e) => {
+    e.preventDefault();
+    const name = document.getElementById('nm').value.trim();
+    const { error } = await sb.from('profiles').update({ display_name: name }).eq('id', me.id);
+    if (error) return toast(friendlyError(error));
+    me.name = name; toast('Nome aggiornato.'); renderProfile();
+  };
+
+  document.getElementById('inv').onclick = async (ev) => {
+    ev.target.disabled = true;
+    const { data, error } = await sb.rpc('create_invite');
+    ev.target.disabled = false;
+    if (error) return toast(friendlyError(error));
+    const row = Array.isArray(data) ? data[0] : data;
+    const link = `${location.origin}${location.pathname}?classe=${encodeURIComponent(row.join_code)}&invito=${encodeURIComponent(row.token)}`;
+    const text = `Ciao! Ti invito su Vicini di Banco, l'app della nostra classe per prestiti, regali e parco: ${link}`;
+    document.getElementById('invOut').innerHTML = `
+      <div class="reply" style="word-break:break-all">${esc(link)}</div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn small ghost" id="copy">Copia link</button>
+        ${navigator.share ? '<button class="btn small" id="share">Condividi</button>' : ''}
+      </div>`;
+    document.getElementById('copy').onclick = async () => {
+      try { await navigator.clipboard.writeText(text); toast('Link copiato!'); } catch { toast('Copia non riuscita: tieni premuto sul link.'); }
+    };
+    const sh = document.getElementById('share');
+    if (sh) sh.onclick = () => navigator.share({ title: 'Vicini di Banco', text }).catch(() => {});
+  };
+}
+
+// ---------------------------------------------------------------------
+// PWA: installabile sul telefono
+// ---------------------------------------------------------------------
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+start();
