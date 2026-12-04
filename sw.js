@@ -1,7 +1,7 @@
 // Service worker minimo: rende l'app installabile e apre la "cornice" anche offline.
 // I dati (annunci, parco) arrivano sempre freschi dal database.
-const CACHE = 'vdb-v1';
-const SHELL = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/config.js', 'manifest.webmanifest', 'icons/icon.svg'];
+const CACHE = 'vdb-v2';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'config.js', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
