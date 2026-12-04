@@ -152,7 +152,7 @@ h2 { margin: 0; font-family: var(--hand); font-size: 26px; line-height: 1.05; }
 fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 legend { padding: 0; margin-bottom: 6px; }
 
-.types { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .type {
   min-height: 72px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
   border: 2px solid transparent; border-radius: 6px; cursor: pointer; color: var(--ink);
@@ -229,3 +229,11 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 .install svg { width: 18px; height: 18px; vertical-align: -3px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 .tag { display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 99px; background: #ECEBE4; color: var(--ink-soft); font-size: 11px; font-weight: 800; vertical-align: 1px; }
+
+/* Vendo */
+.postit.vendo { background: #DCEBFF; }
+.postit.vendo .kind { color: var(--pen-dark); }
+.type.vendo { background: #DCEBFF; }
+.postit .price { font-family: var(--body); font-size: 14px; font-weight: 800; color: var(--pen-dark); white-space: nowrap; }
+.postit .fine { margin: 4px 0 0; font-size: 11px; font-style: italic; color: var(--ink-soft); }
+.hint.warn { margin-top: 6px; padding: 6px 8px; border-radius: 8px; background: #FFF4D6; color: var(--red-ink); font-weight: 700; }
