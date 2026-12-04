@@ -651,6 +651,55 @@ function renderProfile() {
 }
 
 // ---------------------------------------------------------------------
+// Installazione sul telefono (pulsante su Android, istruzioni su iPhone)
+// ---------------------------------------------------------------------
+
+let installEvt = null;
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent)
+  || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installEvt = e;
+  renderInstallBox();
+});
+window.addEventListener('appinstalled', () => {
+  installEvt = null;
+  document.getElementById('installBox')?.remove();
+});
+
+function renderInstallBox() {
+  document.getElementById('installBox')?.remove();
+  if (isStandalone() || localStorage.getItem('vdb_install_hide')) return;
+  let inner;
+  if (installEvt) {
+    inner = `<p>Metti Vicini di Banco sulla schermata del telefono, come un'app.</p>
+      <button class="btn block" id="doInstall">Installa l'app</button>`;
+  } else if (isIOS()) {
+    inner = `<p><b>Mettila sulla schermata Home:</b> tocca <b>Condividi</b>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 12v8h14v-8"/></svg>
+      in basso, poi <b>Aggiungi alla schermata Home</b>.</p>`;
+  } else return;
+  const box = document.createElement('div');
+  box.id = 'installBox';
+  box.className = 'install';
+  box.innerHTML = `<button class="install-x" aria-label="Chiudi">×</button>${inner}`;
+  document.body.appendChild(box);
+  box.querySelector('.install-x').onclick = () => { localStorage.setItem('vdb_install_hide', '1'); box.remove(); };
+  const b = box.querySelector('#doInstall');
+  if (b) b.onclick = async () => {
+    installEvt.prompt();
+    const { outcome } = await installEvt.userChoice;
+    installEvt = null;
+    box.remove();
+    if (outcome === 'accepted') toast("Fatto! Trovi l'app sulla schermata del telefono.");
+  };
+}
+
+setTimeout(renderInstallBox, 2000);
+
+// ---------------------------------------------------------------------
 // PWA: installabile sul telefono
 // ---------------------------------------------------------------------
 
