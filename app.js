@@ -84,6 +84,7 @@ const KIND = {
   cerco: { label: 'CERCO IN PRESTITO', short: 'Cerco', hint: 'in prestito', what: 'Cosa ti serve?', ph: 'Es. seggiolino auto' },
   presto: { label: 'PRESTO', short: 'Presto', hint: 'una cosa mia', what: 'Cosa presti?', ph: 'Es. lettino da campeggio' },
   regalo: { label: 'REGALO', short: 'Regalo', hint: 'non mi serve più', what: 'Cosa regali?', ph: 'Es. grembiuli taglia 4 anni' },
+  vendo: { label: 'VENDO', short: 'Vendo', hint: 'usato, a poco', what: 'Cosa vendi?', ph: 'Es. passeggino leggero' },
 };
 const SCOPE = { classe: 'Classe', scuola: 'Scuola', citta: 'Città' };
 const WHEN = { oggi: 'Oggi', domani: 'Domani', settimana: 'Questa settimana' };
@@ -361,9 +362,9 @@ async function renderBoard() {
     </section>
     <div class="row"><h2>Bacheca</h2><span class="muted">Classe · Scuola · Città</span></div>
     <div class="chips" role="group" aria-label="Filtra annunci">
-      ${['tutto', 'cerco', 'presto', 'regalo'].map((k) =>
+      ${['tutto', 'cerco', 'presto', 'regalo', 'vendo'].map((k) =>
         `<button class="chip" data-f="${k}" aria-pressed="${feedFilter === k}">${
-          k === 'tutto' ? 'Tutto' : k === 'cerco' ? 'Cerco' : k === 'presto' ? 'Prestiti' : 'Regali'}</button>`).join('')}
+          ({ tutto: 'Tutto', cerco: 'Cerco', presto: 'Prestiti', regalo: 'Regali', vendo: 'Vendo' })[k]}</button>`).join('')}
     </div>
     <div id="feed" class="postits"><p class="muted">Carico gli annunci…</p></div>
   </div>
@@ -401,7 +402,7 @@ async function loadParkCard() {
 async function loadFeed() {
   const feed = document.getElementById('feed');
   let q = sb.from('posts')
-    .select('id, kind, title, details, needed_by, scope, created_at, author_id, author:author_id(display_name, relation)')
+    .select('id, kind, title, details, price, needed_by, scope, created_at, author_id, author:author_id(display_name, relation)')
     .eq('status', 'aperto')
     .gt('created_at', new Date(Date.now() - 30 * 864e5).toISOString())
     .order('created_at', { ascending: false })
@@ -425,13 +426,14 @@ function postitHTML(p) {
   return `<article class="postit ${p.kind}">
     <div class="row"><span class="kind">${k.label}</span>
       <span class="meta">${SCOPE[p.scope]} · ${timeAgo(p.created_at)}</span></div>
-    <p class="title">${esc(p.title)}</p>
+    <p class="title">${esc(p.title)}${p.kind === 'vendo' && p.price != null ? ` <span class="price">${p.price ? p.price + ' €' : 'offerta libera'}</span>` : ''}</p>
     ${p.details ? `<p class="details">${esc(p.details)}</p>` : ''}
+    ${p.kind === 'vendo' ? `<p class="fine">${VENDO_NOTE}</p>` : ''}
     <div class="foot">
       <span>${esc(p.author?.display_name || 'Un genitore')}${relTag(p.author?.relation)} · ${p.kind === 'cerco' ? 'serve' : 'disponibile'} ${WHEN[p.needed_by].toLowerCase()}</span>
       <span class="spacer"></span>
       ${mine ? '<a href="#/miei" class="linkbtn">È tuo · vedi risposte</a>' : `
-        <button class="linkbtn" data-reply="${p.id}">${p.kind === 'cerco' ? 'Ce l\'ho io' : p.kind === 'regalo' ? 'Lo prendo io' : 'Chiedi'}</button>
+        <button class="linkbtn" data-reply="${p.id}">${p.kind === 'cerco' ? 'Ce l\'ho io' : p.kind === 'regalo' ? 'Lo prendo io' : p.kind === 'vendo' ? 'Mi interessa' : 'Chiedi'}</button>
         <button class="linkbtn quiet" data-report="${p.id}">Segnala</button>`}
     </div>
   </article>`;
@@ -494,6 +496,10 @@ function openReport(p) {
 // Nuovo annuncio
 // ---------------------------------------------------------------------
 
+const VENDO_NOTE = "Accordi e pagamento sono tra di voi: l'app non gestisce soldi.";
+const SEGGIOLINO_NOTE = "Seggiolino auto: indica l'omologazione (R44 o R129/i-Size) e se ha mai fatto un incidente.";
+const isSeggiolino = (t) => /seggiolin|ovetto|alzatin|rialzo|i-?size|isofix/i.test(t || '');
+
 function renderNew() {
   const st = { kind: 'cerco', when: 'domani', scope: 'scuola', sec: mySections()[0].id };
   const scopeNote = {
@@ -510,7 +516,11 @@ function renderNew() {
           <span class="t">${v.short}</span><span class="h">${v.hint}</span></button>`).join('')}</div>
     </fieldset>
     <div class="field"><label for="title" id="what">${KIND[st.kind].what}</label>
-      <input class="input" id="title" required minlength="2" maxlength="80" placeholder="${KIND[st.kind].ph}"></div>
+      <input class="input" id="title" required minlength="2" maxlength="80" placeholder="${KIND[st.kind].ph}">
+      <p class="hint warn" id="segNote" hidden>${SEGGIOLINO_NOTE}</p></div>
+    <div class="field" id="priceF" hidden><label for="price">Prezzo <span class="opt">(facoltativo, in euro)</span></label>
+      <input class="input" id="price" type="number" inputmode="numeric" min="0" max="5000" step="1" placeholder="Es. 20">
+      <p class="hint" style="margin-top:6px">${VENDO_NOTE}</p></div>
     <div class="field"><label for="details">Dettagli <span class="opt">(facoltativo)</span></label>
       <textarea class="textarea" id="details" maxlength="500" placeholder="Taglia, condizioni, dove si ritira…"></textarea></div>
     <fieldset><legend class="legend" id="whenL">Quando ti serve?</legend>
@@ -535,9 +545,17 @@ function renderNew() {
       document.getElementById('what').textContent = KIND[st.kind].what;
       document.getElementById('title').placeholder = KIND[st.kind].ph;
       document.getElementById('whenL').textContent = st.kind === 'cerco' ? 'Quando ti serve?' : 'Disponibile da';
+      document.getElementById('priceF').hidden = st.kind !== 'vendo';
+      segCheck();
     }
     if (key === 'scope') document.getElementById('scopeNote').textContent = scopeNote[st.scope];
   });
+  const segCheck = () => {
+    const t = document.getElementById('title').value + ' ' + document.getElementById('details').value;
+    document.getElementById('segNote').hidden = st.kind === 'cerco' || !isSeggiolino(t);
+  };
+  document.getElementById('title').oninput = segCheck;
+  document.getElementById('details').oninput = segCheck;
   pick('kind', 'kind'); pick('when', 'when'); pick('scope', 'scope');
   bindChips('sec', (v) => { st.sec = v; });
 
@@ -546,9 +564,12 @@ function renderNew() {
     e.preventDefault();
     const btn = f.querySelector('.btn.big'); btn.disabled = true;
     const details = document.getElementById('details').value.trim();
+    const priceRaw = document.getElementById('price').value.trim();
+    const price = st.kind === 'vendo' && priceRaw !== '' ? Math.round(Number(priceRaw)) : null;
     const { error } = await sb.from('posts').insert({
       kind: st.kind, title: document.getElementById('title').value.trim(),
       details: details || null, needed_by: st.when, scope: st.scope, class_id: st.sec,
+      ...(price != null ? { price } : {}),
     });
     btn.disabled = false;
     if (error) { const err = document.getElementById('err'); err.textContent = friendlyError(error); err.hidden = false; return; }
