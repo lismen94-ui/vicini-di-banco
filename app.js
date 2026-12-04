@@ -35,7 +35,7 @@ function friendlyError(err) {
   if (/permission denied|row-level security|not authorized|JWT/i.test(m)) return 'Non hai il permesso per farlo. Se pensi sia un errore, esci e rientra.';
   if (/invalid.*email|email.*invalid/i.test(m)) return "Controlla l'email: sembra scritta male.";
   // I messaggi che arrivano dal nostro database sono già in italiano
-  if (/^(Account|Invito|Sei già|Codice|Devi|Hai già)/.test(m)) return m;
+  if (/^(Account|Invito|Sei già|Codice|Devi|Hai già|Fai già|Non fai)/.test(m)) return m;
   return 'Qualcosa non ha funzionato. Riprova tra poco.';
 }
 
@@ -53,6 +53,32 @@ const hhmm = (iso) => new Date(iso).toLocaleTimeString('it-IT', { hour: '2-digit
 const initial = (name) => esc((name || '?').trim().charAt(0).toUpperCase());
 const REL = { nonno: 'nonna/o', familiare: 'familiare' };
 const relTag = (r) => (REL[r] ? ` <span class="tag">${REL[r]}</span>` : '');
+
+// Le mie sezioni (una persona può averne più di una: fratelli in sezioni o scuole diverse)
+const mySections = () => ((me && me.sections && me.sections.length)
+  ? me.sections : [{ id: me.class_id, class: me.class, school: me.school, city: me.city }]);
+const manySchools = () => new Set(mySections().map((x) => x.school)).size > 1;
+function sectionsLabel() {
+  const s = mySections();
+  return [...new Set(s.map((x) => x.school))]
+    .map((sc) => `${s.filter((x) => x.school === sc).map((x) => x.class).join(', ')} · ${sc}`).join(' — ');
+}
+function sectionChips(name, selectedId, label) {
+  const s = mySections();
+  if (s.length < 2) return '';
+  return `<fieldset><legend class="legend">${label}</legend><div class="chips">${s.map((x) =>
+    `<button type="button" class="chip" data-${name}="${x.id}" aria-pressed="${x.id === selectedId}">${esc(x.class)}${manySchools() ? ' · ' + esc(x.school) : ''}</button>`).join('')}</div></fieldset>`;
+}
+function bindChips(name, onPick) {
+  app.querySelectorAll(`[data-${name}]`).forEach((b) => b.onclick = () => {
+    app.querySelectorAll(`[data-${name}]`).forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    onPick(b.dataset[name]);
+  });
+}
+async function refreshMe() {
+  const { data } = await sb.rpc('my_context');
+  if (data) me = data;
+}
 
 const KIND = {
   cerco: { label: 'CERCO IN PRESTITO', short: 'Cerco', hint: 'in prestito', what: 'Cosa ti serve?', ph: 'Es. seggiolino auto' },
@@ -94,6 +120,27 @@ async function start() {
   if (!me) return renderJoin();
   if (me.status === 'suspended') return renderSuspended();
   route();
+  offerInviteSection();
+}
+
+// Se chi è già iscritto apre un invito di un'altra sezione, propone di aggiungerla
+async function offerInviteSection() {
+  const t = localStorage.getItem('vdb_invito');
+  if (!t) return;
+  const info = await inviteInfo();
+  localStorage.removeItem('vdb_invito');
+  if (!info || mySections().some((x) => x.class === info.class && x.school === info.school)) return;
+  openDialog(`<form class="stack">
+    <h2>Aggiungere questa sezione?</h2>
+    <p style="margin:0">Hai aperto un invito per <b>${esc(info.school)} · ${esc(info.class)}</b>.</p>
+    <p class="muted" style="margin:0">Serve se hai un altro figlio in quella sezione: vedrai anche i suoi annunci.</p>
+    <p class="error" hidden></p>
+    <div class="row"><button type="button" class="btn ghost" data-close>No, grazie</button><button class="btn">Aggiungi</button></div>
+  </form>`, async () => {
+    const { error } = await sb.rpc('add_section_with_invite', { p_token: t });
+    if (!error) { toast(`Aggiunta: ${info.class} · ${info.school}`); await refreshMe(); route(); }
+    return error;
+  });
 }
 
 function route() {
@@ -306,7 +353,7 @@ function renderSuspended() {
 async function renderBoard() {
   app.innerHTML = `
   <header class="top">
-    <div><h1>Vicini di Banco</h1><p class="sub">${esc(me.class)} · ${esc(me.school)}</p></div>
+    <div><h1>Vicini di Banco</h1><p class="sub">${esc(sectionsLabel())}</p></div>
   </header>
   <div class="stack" style="margin-top:8px">
     <section class="card" aria-labelledby="parco-t" id="park">
@@ -448,9 +495,9 @@ function openReport(p) {
 // ---------------------------------------------------------------------
 
 function renderNew() {
-  const st = { kind: 'cerco', when: 'domani', scope: 'scuola' };
+  const st = { kind: 'cerco', when: 'domani', scope: 'scuola', sec: mySections()[0].id };
   const scopeNote = {
-    classe: 'Lo vedono solo i genitori della tua classe.',
+    classe: mySections().length > 1 ? 'Lo vedono solo i genitori della sezione scelta sopra.' : 'Lo vedono solo i genitori della tua classe.',
     scuola: 'Lo vedono tutti i genitori della tua scuola.',
     citta: `Lo vedono le famiglie di tutte le scuole di ${me.city}.`,
   };
@@ -470,6 +517,7 @@ function renderNew() {
       <div class="chips">${Object.entries(WHEN).map(([k, v]) =>
         `<button type="button" class="chip" data-when="${k}" aria-pressed="${k === st.when}">${v}</button>`).join('')}</div>
     </fieldset>
+    ${sectionChips('sec', st.sec, 'Per quale sezione?')}
     <fieldset><legend class="legend">Chi lo vede?</legend>
       <div class="seg">${Object.entries(SCOPE).map(([k, v]) =>
         `<button type="button" data-scope="${k}" aria-pressed="${k === st.scope}">${k === 'citta' ? esc(me.city.split(' ')[0]) : v}</button>`).join('')}</div>
@@ -491,6 +539,7 @@ function renderNew() {
     if (key === 'scope') document.getElementById('scopeNote').textContent = scopeNote[st.scope];
   });
   pick('kind', 'kind'); pick('when', 'when'); pick('scope', 'scope');
+  bindChips('sec', (v) => { st.sec = v; });
 
   const f = document.getElementById('f');
   f.onsubmit = async (e) => {
@@ -499,7 +548,7 @@ function renderNew() {
     const details = document.getElementById('details').value.trim();
     const { error } = await sb.from('posts').insert({
       kind: st.kind, title: document.getElementById('title').value.trim(),
-      details: details || null, needed_by: st.when, scope: st.scope,
+      details: details || null, needed_by: st.when, scope: st.scope, class_id: st.sec,
     });
     btn.disabled = false;
     if (error) { const err = document.getElementById('err'); err.textContent = friendlyError(error); err.hidden = false; return; }
@@ -513,6 +562,7 @@ function renderNew() {
 // ---------------------------------------------------------------------
 
 async function renderPark() {
+  let psec = mySections()[0].id;
   const in1h = new Date(Date.now() + 60 * 60000);
   const defTime = `${String(in1h.getHours()).padStart(2, '0')}:${String(in1h.getMinutes()).padStart(2, '0')}`;
   app.innerHTML = `
@@ -521,6 +571,7 @@ async function renderPark() {
     <div id="mine"></div>
     <form id="f" class="card stack">
       <p class="muted" style="margin:0">Lo vedono solo i genitori della tua scuola, e sparisce da solo all'ora che scegli.</p>
+      ${manySchools() ? sectionChips('psec', psec, 'Per quale scuola?') : ''}
       <div class="field"><label for="place">Dove sei?</label>
         <input class="input" id="place" list="places" required minlength="2" maxlength="60" placeholder="Es. Parco della Rotonda">
         <datalist id="places"></datalist></div>
@@ -531,6 +582,7 @@ async function renderPark() {
     </form>
   </div>
   ${nav('#/parco')}`;
+  bindChips('psec', (v) => { psec = v; });
 
   // Luoghi già usati, per suggerirli
   const { data: recent } = await sb.from('park_checkins').select('place').order('created_at', { ascending: false }).limit(30);
@@ -561,7 +613,7 @@ async function renderPark() {
     if (until <= new Date()) { err.textContent = 'Scegli un orario più tardi di adesso.'; err.hidden = false; return; }
     const btn = f.querySelector('.btn'); btn.disabled = true;
     const { error } = await sb.from('park_checkins').insert({
-      place: document.getElementById('place').value.trim(), until: until.toISOString(),
+      place: document.getElementById('place').value.trim(), until: until.toISOString(), class_id: psec,
     });
     btn.disabled = false;
     if (error) { err.textContent = friendlyError(error); err.hidden = false; return; }
@@ -624,10 +676,22 @@ async function renderMine() {
 function renderProfile() {
   app.innerHTML = `
   <header class="top"><div><h1>${esc(me.name)}</h1>
-    <p class="sub">${esc(me.class)} · ${esc(me.school)} · ${esc(me.city)}</p></div></header>
+    <p class="sub">${esc(sectionsLabel())} · ${esc(me.city)}</p></div></header>
   <div class="stack" style="margin-top:14px">
     <section class="card stack">
+      <h2>Le tue sezioni</h2>
+      <ul class="park-list" style="margin:0">${mySections().map((x) => `
+        <li><span class="avatar" aria-hidden="true">${initial(x.class.replace(/^Sezione\s+/i, ''))}</span>
+          <span class="grow"><b>${esc(x.class)}</b> · ${esc(x.school)}</span></li>`).join('')}</ul>
+      <p class="muted" style="margin:0">Hai un altro figlio in un'altra sezione o scuola? Chiedi l'invito a un genitore di quella sezione e incollalo qui.</p>
+      <form id="addSec" class="row">
+        <input class="input" id="addTok" required placeholder="Link o codice invito" aria-label="Link o codice invito">
+        <button class="btn small">Aggiungi</button>
+      </form>
+    </section>
+    <section class="card stack">
       <h2>Invita un genitore</h2>
+      ${sectionChips('isec', mySections()[0].id, 'Per quale sezione?')}
       <p class="muted" style="margin:0">Invita solo persone che conosci: nell'app si vede chi ha invitato chi. Ogni invito vale una volta e scade dopo 14 giorni.</p>
       <button class="btn block" id="inv">Crea un link di invito</button>
       <div id="invOut"></div>
@@ -645,6 +709,20 @@ function renderProfile() {
 
   document.getElementById('out').onclick = () => sb.auth.signOut();
 
+  let isec = mySections()[0].id;
+  bindChips('isec', (v) => { isec = v; });
+  document.getElementById('addSec').onsubmit = async (e) => {
+    e.preventDefault();
+    let t = document.getElementById('addTok').value.trim();
+    const m = t.match(/invito=([^&\s]+)/);
+    if (m) t = decodeURIComponent(m[1]);
+    const { data, error } = await sb.rpc('add_section_with_invite', { p_token: t });
+    if (error) return toast(friendlyError(error));
+    toast(`Aggiunta: ${data.class} · ${data.school}`);
+    await refreshMe();
+    renderProfile();
+  };
+
   document.getElementById('nf').onsubmit = async (e) => {
     e.preventDefault();
     const name = document.getElementById('nm').value.trim();
@@ -655,7 +733,7 @@ function renderProfile() {
 
   document.getElementById('inv').onclick = async (ev) => {
     ev.target.disabled = true;
-    const { data, error } = await sb.rpc('create_invite');
+    const { data, error } = await sb.rpc('create_invite', { p_class: isec });
     ev.target.disabled = false;
     if (error) return toast(friendlyError(error));
     const row = Array.isArray(data) ? data[0] : data;
