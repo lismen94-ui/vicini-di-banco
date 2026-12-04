@@ -35,7 +35,7 @@ function friendlyError(err) {
   if (/permission denied|row-level security|not authorized|JWT/i.test(m)) return 'Non hai il permesso per farlo. Se pensi sia un errore, esci e rientra.';
   if (/invalid.*email|email.*invalid/i.test(m)) return "Controlla l'email: sembra scritta male.";
   // I messaggi che arrivano dal nostro database sono già in italiano
-  if (/^(Account|Invito|Sei già|Codice|Devi|Hai già|Fai già|Non fai)/.test(m)) return m;
+  if (/^(Account|Invito|Sei già|Codice|Devi|Hai già|Fai già|Non fai|Non puoi|Questa|Solo|Controlla)/.test(m)) return m;
   return 'Qualcosa non ha funzionato. Riprova tra poco.';
 }
 
@@ -151,6 +151,7 @@ function route() {
   if (h.startsWith('#/parco')) return renderPark();
   if (h.startsWith('#/miei')) return renderMine();
   if (h.startsWith('#/profilo')) return renderProfile();
+  if (h.startsWith('#/apri')) return renderStartClass(true);
   return renderBoard();
 }
 
@@ -303,8 +304,16 @@ async function renderJoin() {
     <p class="error" id="err" hidden></p>
     <button class="btn block big">Entra nella sezione</button>
     <button type="button" class="linkbtn quiet" id="out">Esci</button>
-  </form>`;
+  </form>
+  ${info ? '' : `<div class="card stack" style="margin-top:14px">
+    <h2>Nessuno ti ha mandato un link?</h2>
+    <p class="muted" style="margin:0">Se la tua classe non è ancora su Vicini di Banco, puoi aprirla tu: poi mandi il link nel gruppo dei genitori.</p>
+    <button type="button" class="btn ghost block" id="startCls">Apro la mia classe</button>
+  </div>`}
+  ${COPYRIGHT}`;
   document.getElementById('out').onclick = () => sb.auth.signOut();
+  const sc = document.getElementById('startCls');
+  if (sc) sc.onclick = () => renderStartClass(false);
   let rel = 'genitore';
   const ph = { genitore: 'Es. Giulia, mamma di Leo', nonno: 'Es. Nonna Rita, nonna di Leo', familiare: 'Es. Marco, zio di Leo' };
   app.querySelectorAll('[data-rel]').forEach((b) => b.onclick = () => {
@@ -332,6 +341,114 @@ async function renderJoin() {
     }
     localStorage.removeItem('vdb_invito'); localStorage.removeItem('vdb_classe');
     location.hash = '#/bacheca';
+    start();
+  };
+}
+
+const COPYRIGHT = `<p class="muted" style="text-align:center;font-size:12px;margin:18px 0 4px">© 2026 Lisa Mennillo · Vicini di Banco · Tutti i diritti riservati</p>`;
+
+// Casi gravi (solo amministratrice): account sospesi da riattivare o lasciare sospesi
+async function loadSuspended() {
+  const box = document.getElementById('suspList');
+  if (!box) return;
+  const { data, error } = await sb.rpc('admin_suspended');
+  if (error) { box.innerHTML = `<p class="error">${esc(friendlyError(error))}</p>`; return; }
+  if (!data.length) { box.innerHTML = '<p class="muted" style="margin:0">Nessun caso aperto. 👍</p>'; return; }
+  box.innerHTML = `<ul class="park-list" style="margin:0">${data.map((s) => `
+    <li style="flex-wrap:wrap">
+      <span class="avatar" aria-hidden="true">${initial(s.name)}</span>
+      <span class="grow"><b>${esc(s.name)}</b><br><span class="muted" style="font-size:13px">${esc(s.section)} · ${esc(s.school)}${s.invited_by ? ' · invito di ' + esc(s.invited_by) : ''}<br>
+        ${s.unknown_count ? `${s.unknown_count} "Non so chi è"` : ''}${s.unknown_count && s.report_count ? ' · ' : ''}${s.report_count ? `${s.report_count} segnalazioni` : ''}</span></span>
+      <span style="flex-basis:100%;display:flex;justify-content:flex-end;margin-top:6px">
+        <button class="btn small" data-react="${s.id}">Riattiva</button></span>
+    </li>`).join('')}</ul>`;
+  box.querySelectorAll('[data-react]').forEach((b) => b.onclick = async () => {
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Sicura? Tocca di nuovo'; return; }
+    b.disabled = true;
+    const { error: e } = await sb.rpc('admin_reactivate', { p_id: b.dataset.react });
+    if (e) { b.disabled = false; return toast(friendlyError(e)); }
+    toast('Account riattivato.');
+    loadSuspended();
+  });
+}
+
+// Aprire una classe nuova (e la scuola, se non c'è ancora). Chi è già iscritto la aggiunge alle sue.
+async function renderStartClass(hasProfile) {
+  app.innerHTML = `
+  <header class="top"><div>
+    <h1>Apri la tua classe</h1>
+    <p class="sub">Poi mandi il link nel gruppo dei genitori.</p>
+  </div></header>
+  <form id="sf" class="card stack" style="margin-top:18px">
+    <div class="field"><label for="city">Città</label>
+      <input class="input" id="city" required minlength="2" maxlength="60" placeholder="Es. Francavilla al Mare" autocomplete="address-level2"></div>
+    <div class="field"><label for="school">Scuola</label>
+      <input class="input" id="school" required minlength="3" maxlength="80" list="schoolList" placeholder="Es. Scuola primaria Michetti">
+      <datalist id="schoolList"></datalist>
+      <p class="hint">Scrivi il tipo e il nome, es. "Scuola primaria Michetti". Se la scuola compare nell'elenco, sceglila da lì.</p></div>
+    <div class="field"><label for="cls">Classe o sezione</label>
+      <input class="input" id="cls" required maxlength="40" placeholder="Es. 1A, oppure Sezione B · Bianchi">
+      <p class="hint" id="clsHint"></p></div>
+    ${hasProfile ? '' : `
+    <fieldset><legend class="legend">Chi sei per il bambino o la bambina?</legend>
+      <div class="chips">
+        <button type="button" class="chip" data-rel="genitore" aria-pressed="true">Genitore</button>
+        <button type="button" class="chip" data-rel="nonno" aria-pressed="false">Nonna o nonno</button>
+        <button type="button" class="chip" data-rel="familiare" aria-pressed="false">Altro familiare</button>
+      </div>
+    </fieldset>
+    <div class="field"><label for="name">Come ti chiamano gli altri?</label>
+      <input class="input" id="name" required minlength="2" maxlength="40" placeholder="Es. Giulia, mamma di Leo">
+      <p class="hint">Solo il nome: niente cognome dei bambini.</p></div>
+    <label style="display:flex;gap:10px;align-items:flex-start;font-size:13px">
+      <input type="checkbox" id="rules" required style="width:20px;height:20px;margin-top:2px">
+      <span>Accetto le regole: rispetto, niente attività commerciali, niente foto di bambini senza permesso. Dopo 3 segnalazioni l'account viene sospeso.</span>
+    </label>`}
+    <p class="muted" style="margin:0;font-size:13px">Se la classe c'è già, non si può riaprire: chiedi il link a un genitore di quella classe.</p>
+    <p class="error" id="err" hidden></p>
+    <button class="btn block big">Apri la classe</button>
+    <button type="button" class="linkbtn quiet" id="back">${hasProfile ? 'Torna al profilo' : 'Ho un link di invito'}</button>
+  </form>
+  ${COPYRIGHT}`;
+  let rel = 'genitore';
+  app.querySelectorAll('[data-rel]').forEach((b) => b.onclick = () => {
+    rel = b.dataset.rel;
+    app.querySelectorAll('[data-rel]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  });
+  document.getElementById('back').onclick = () => { if (hasProfile) location.hash = '#/profilo'; else renderJoin(); };
+
+  let known = [];
+  const cityEl = document.getElementById('city');
+  const schoolEl = document.getElementById('school');
+  const showClasses = () => {
+    const s = known.find((k) => k.school.toLowerCase().replace(/\s+/g, '') === schoolEl.value.toLowerCase().replace(/\s+/g, ''));
+    document.getElementById('clsHint').textContent = s && s.classes.length
+      ? `Già su Vicini di Banco: ${s.classes.join(', ')}. Per queste chiedi il link ai genitori.` : '';
+  };
+  const loadSchools = async () => {
+    if (cityEl.value.trim().length < 2) return;
+    const { data } = await sb.rpc('schools_in_city', { p_city: cityEl.value.trim() });
+    known = data || [];
+    document.getElementById('schoolList').innerHTML = known.map((k) => `<option value="${esc(k.school)}">`).join('');
+    showClasses();
+  };
+  cityEl.onchange = loadSchools; cityEl.onblur = loadSchools;
+  schoolEl.oninput = showClasses;
+  if (me && me.city) { cityEl.value = me.city; loadSchools(); }
+
+  const f = document.getElementById('sf');
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = f.querySelector('.btn.big'); btn.disabled = true;
+    const { data, error } = await sb.rpc('start_class', {
+      p_city: cityEl.value, p_school: schoolEl.value, p_class: document.getElementById('cls').value,
+      p_name: hasProfile ? null : document.getElementById('name').value, p_relation: rel,
+    });
+    btn.disabled = false;
+    if (error) { const err = document.getElementById('err'); err.textContent = friendlyError(error); err.hidden = false; return; }
+    toast(`Classe aperta: ${data.class} · ${data.school}. Ora manda il link di gruppo ai genitori!`);
+    localStorage.removeItem('vdb_invito');
+    location.hash = '#/profilo';
     start();
   };
 }
@@ -747,20 +864,26 @@ function renderProfile() {
       <ul class="park-list" style="margin:0">${mySections().map((x) => `
         <li><span class="avatar" aria-hidden="true">${initial(x.class.replace(/^Sezione\s+/i, ''))}</span>
           <span class="grow"><b>${esc(x.class)}</b> · ${esc(x.school)}</span></li>`).join('')}</ul>
-      <p class="muted" style="margin:0">Hai un altro figlio in un'altra sezione o scuola? Chiedi l'invito a un genitore di quella sezione e incollalo qui.</p>
+      <p class="muted" style="margin:0">Hai un altro figlio in un'altra sezione o scuola? Incolla il link che ti hanno mandato i genitori di quella classe.</p>
       <form id="addSec" class="row">
         <input class="input" id="addTok" required placeholder="Link o codice invito" aria-label="Link o codice invito">
         <button class="btn small">Aggiungi</button>
       </form>
+      <a class="linkbtn quiet" href="#/apri">La sua classe non è ancora qui? Aprila tu</a>
     </section>
-    ${['admin', 'referente'].includes(me.role) ? `
+    ${me.role === 'admin' ? `
+    <section class="card stack" id="adminBox">
+      <h2>Casi da controllare</h2>
+      <p class="muted" style="margin:0">Account sospesi dai genitori ("Non so chi è") o dopo 3 segnalazioni. Se è un errore, riattivali.</p>
+      <div id="suspList"><p class="muted" style="margin:0">Controllo…</p></div>
+    </section>` : ''}
     <section class="card stack">
-      <h2>Link per il gruppo della sezione</h2>
+      <h2>Link per il gruppo della classe</h2>
       <div id="gsecBox"></div>
-      <p class="muted" style="margin:0">Un solo link per tutta la sezione: mandalo nel gruppo WhatsApp e chi lo apre può entrare. Ti arriva un avviso per ogni nuova iscrizione. Se finisce dove non deve, rinnovalo: il vecchio smette subito di funzionare.</p>
+      <p class="muted" style="margin:0">Un solo link per tutta la classe: mandalo nel gruppo WhatsApp dei genitori e chi lo apre può entrare. Chi entra compare tra i "Nuovi arrivati" e i genitori della classe possono dire se non lo conoscono.</p>
       <button class="btn block" id="ginv">Mostra il link di gruppo</button>
       <div id="ginvOut"></div>
-    </section>` : ''}
+    </section>
     <section class="card stack">
       <h2>Invita un genitore</h2>
       ${sectionChips('isec', mySections()[0].id, 'Per quale sezione?')}
@@ -781,6 +904,7 @@ function renderProfile() {
       </form>
     </section>
     <button class="btn ghost" id="out">Esci dall'app</button>
+    ${COPYRIGHT}
   </div>
   ${nav('#/profilo')}`;
 
@@ -832,6 +956,8 @@ function renderProfile() {
     // Tutte le sezioni che posso gestire (senza entrarci)
     sb.rpc('manageable_classes').then(({ data }) => {
       if (data && data.length) gList = data;
+      const cur = gList.find((x) => x.id === gsec);
+      if (!cur && gList.length) gsec = gList[0].id;
       const box = document.getElementById('gsecBox');
       if (!box || gList.length < 2) return;
       const schools = new Set(gList.map((x) => x.school)).size > 1;
@@ -846,6 +972,7 @@ function renderProfile() {
       const link = `${location.origin}${location.pathname}?invito=${encodeURIComponent(data)}`;
       const text = `Ciao a tutti! Questa è Vicini di Banco, l'app della ${sec ? sec.class : 'nostra sezione'} per prestarci, regalarci e venderci le cose dei bambini e vedere chi è al parco. Si entra da qui: ${link}`;
       shareBox('ginvOut', link, text);
+      if (!(sec && sec.can_renew)) return;
       const rn = document.createElement('button');
       rn.className = 'linkbtn quiet'; rn.style.marginTop = '8px';
       rn.textContent = 'Rinnova il link (il vecchio smette di funzionare)';
@@ -857,6 +984,8 @@ function renderProfile() {
     };
     ginv.onclick = async () => { ginv.disabled = true; await showGroup(false); ginv.disabled = false; };
   }
+
+  if (me.role === 'admin') loadSuspended();
 
   document.getElementById('inv').onclick = async (ev) => {
     ev.target.disabled = true;
