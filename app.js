@@ -120,6 +120,7 @@ async function start() {
   me = ctx;
   if (!me) return renderJoin();
   if (me.status === 'suspended') return renderSuspended();
+  if ((me.sections || []).length && me.sections.every((x) => x.approved === false)) return renderPending();
   route();
   offerInviteSection();
 }
@@ -307,7 +308,7 @@ async function renderJoin() {
   </form>
   ${info ? '' : `<div class="card stack" style="margin-top:14px">
     <h2>Nessuno ti ha mandato un link?</h2>
-    <p class="muted" style="margin:0">Se la tua classe non è ancora su Vicini di Banco, puoi aprirla tu: poi mandi il link nel gruppo dei genitori.</p>
+    <p class="muted" style="margin:0">Se la tua classe non è ancora su Vicini di Banco, puoi chiedere di aprirla: appena è approvata mandi il link nel gruppo dei genitori.</p>
     <button type="button" class="btn ghost block" id="startCls">Apro la mia classe</button>
   </div>`}
   ${COPYRIGHT}`;
@@ -372,6 +373,49 @@ async function loadSuspended() {
   });
 }
 
+// Classi aperte dai genitori, in attesa della mia approvazione
+async function loadPending() {
+  const box = document.getElementById('pendList');
+  if (!box) return;
+  const { data, error } = await sb.rpc('admin_pending_classes');
+  if (error) { box.innerHTML = `<p class="error">${esc(friendlyError(error))}</p>`; return; }
+  if (!data.length) { box.innerHTML = '<p class="muted" style="margin:0">Nessuna richiesta.</p>'; return; }
+  box.innerHTML = `<ul class="park-list" style="margin:0">${data.map((c) => `
+    <li style="flex-wrap:wrap">
+      <span class="avatar" aria-hidden="true">${initial(c.class)}</span>
+      <span class="grow"><b>${esc(c.class)}</b> · ${esc(c.school)}${c.new_school ? ' <span class="tag">scuola nuova</span>' : ''}<br>
+        <span class="muted" style="font-size:13px">${esc(c.city)} · aperta da ${esc(c.opened_by || 'un genitore')}</span></span>
+      <span style="flex-basis:100%;display:flex;gap:6px;justify-content:flex-end;margin-top:6px">
+        <button class="btn small ghost" data-rej="${c.id}">Rifiuta</button>
+        <button class="btn small" data-ok="${c.id}">Approva</button></span>
+    </li>`).join('')}</ul>`;
+  const decide = async (b, id, ok) => {
+    if (!ok && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Sicura? Si cancella'; return; }
+    b.disabled = true;
+    const { error: e } = await sb.rpc('admin_decide_class', { p_class: id, p_approve: ok });
+    if (e) { b.disabled = false; return toast(friendlyError(e)); }
+    toast(ok ? 'Classe approvata: chi l\'ha aperta riceve un avviso.' : 'Richiesta rifiutata e cancellata.');
+    loadPending();
+  };
+  box.querySelectorAll('[data-ok]').forEach((b) => b.onclick = () => decide(b, b.dataset.ok, true));
+  box.querySelectorAll('[data-rej]').forEach((b) => b.onclick = () => decide(b, b.dataset.rej, false));
+}
+
+function renderPending() {
+  const p = (me.sections || [])[0] || {};
+  app.innerHTML = `
+  <header class="top"><div><h1>Quasi fatto!</h1><p class="sub">${esc(p.class || '')} · ${esc(p.school || '')}</p></div></header>
+  <div class="card stack" style="margin-top:18px">
+    <p style="margin:0">La tua classe è <b>in attesa di approvazione</b>. Le classi e le scuole nuove le controlla l'amministratrice, per evitare doppioni e classi finte.</p>
+    <p class="muted" style="margin:0">Appena è approvata ti arriva un avviso (se hai le notifiche attive) e trovi il link da mandare nel gruppo dei genitori.</p>
+    <button class="btn block" id="again">Controlla di nuovo</button>
+    <button class="btn ghost" id="out">Esci</button>
+  </div>
+  ${COPYRIGHT}`;
+  document.getElementById('again').onclick = () => start();
+  document.getElementById('out').onclick = () => sb.auth.signOut();
+}
+
 // Aprire una classe nuova (e la scuola, se non c'è ancora). Chi è già iscritto la aggiunge alle sue.
 async function renderStartClass(hasProfile) {
   app.innerHTML = `
@@ -406,7 +450,8 @@ async function renderStartClass(hasProfile) {
     </label>`}
     <p class="muted" style="margin:0;font-size:13px">Se la classe c'è già, non si può riaprire: chiedi il link a un genitore di quella classe.</p>
     <p class="error" id="err" hidden></p>
-    <button class="btn block big">Apri la classe</button>
+    <p class="muted" style="margin:0;font-size:13px">Le classi nuove vengono controllate prima di essere attivate: di solito in giornata.</p>
+    <button class="btn block big">Chiedi di aprire la classe</button>
     <button type="button" class="linkbtn quiet" id="back">${hasProfile ? 'Torna al profilo' : 'Ho un link di invito'}</button>
   </form>
   ${COPYRIGHT}`;
@@ -446,7 +491,7 @@ async function renderStartClass(hasProfile) {
     });
     btn.disabled = false;
     if (error) { const err = document.getElementById('err'); err.textContent = friendlyError(error); err.hidden = false; return; }
-    toast(`Classe aperta: ${data.class} · ${data.school}. Ora manda il link di gruppo ai genitori!`);
+    toast(`Richiesta inviata: ${data.class} · ${data.school}. Ti avvisiamo appena è approvata.`);
     localStorage.removeItem('vdb_invito');
     location.hash = '#/profilo';
     start();
@@ -863,7 +908,7 @@ function renderProfile() {
       <h2>Le tue sezioni</h2>
       <ul class="park-list" style="margin:0">${mySections().map((x) => `
         <li><span class="avatar" aria-hidden="true">${initial(x.class.replace(/^Sezione\s+/i, ''))}</span>
-          <span class="grow"><b>${esc(x.class)}</b> · ${esc(x.school)}</span></li>`).join('')}</ul>
+          <span class="grow"><b>${esc(x.class)}</b> · ${esc(x.school)}${x.approved === false ? ' <span class="tag">in attesa di approvazione</span>' : ''}</span></li>`).join('')}</ul>
       <p class="muted" style="margin:0">Hai un altro figlio in un'altra sezione o scuola? Incolla il link che ti hanno mandato i genitori di quella classe.</p>
       <form id="addSec" class="row">
         <input class="input" id="addTok" required placeholder="Link o codice invito" aria-label="Link o codice invito">
@@ -873,7 +918,9 @@ function renderProfile() {
     </section>
     ${me.role === 'admin' ? `
     <section class="card stack" id="adminBox">
-      <h2>Casi da controllare</h2>
+      <h2>Classi da approvare</h2>
+      <div id="pendList"><p class="muted" style="margin:0">Controllo…</p></div>
+      <h2 style="margin-top:8px">Casi da controllare</h2>
       <p class="muted" style="margin:0">Account sospesi dai genitori ("Non so chi è") o dopo 3 segnalazioni. Se è un errore, riattivali.</p>
       <div id="suspList"><p class="muted" style="margin:0">Controllo…</p></div>
     </section>` : ''}
@@ -985,7 +1032,7 @@ function renderProfile() {
     ginv.onclick = async () => { ginv.disabled = true; await showGroup(false); ginv.disabled = false; };
   }
 
-  if (me.role === 'admin') loadSuspended();
+  if (me.role === 'admin') { loadSuspended(); loadPending(); }
 
   document.getElementById('inv').onclick = async (ev) => {
     ev.target.disabled = true;
