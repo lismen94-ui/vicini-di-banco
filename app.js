@@ -713,7 +713,7 @@ function renderProfile() {
     ${['admin', 'referente'].includes(me.role) ? `
     <section class="card stack">
       <h2>Link per il gruppo della sezione</h2>
-      ${sectionChips('gsec', mySections()[0].id, 'Per quale sezione?')}
+      <div id="gsecBox"></div>
       <p class="muted" style="margin:0">Un solo link per tutta la sezione: mandalo nel gruppo WhatsApp e chi lo apre può entrare. Ti arriva un avviso per ogni nuova iscrizione. Se finisce dove non deve, rinnovalo: il vecchio smette subito di funzionare.</p>
       <button class="btn block" id="ginv">Mostra il link di gruppo</button>
       <div id="ginvOut"></div>
@@ -785,10 +785,21 @@ function renderProfile() {
   const ginv = document.getElementById('ginv');
   if (ginv) {
     let gsec = mySections()[0].id;
+    let gList = mySections().map((x) => ({ id: x.id, class: x.class, school: x.school }));
+    // Tutte le sezioni che posso gestire (senza entrarci)
+    sb.rpc('manageable_classes').then(({ data }) => {
+      if (data && data.length) gList = data;
+      const box = document.getElementById('gsecBox');
+      if (!box || gList.length < 2) return;
+      const schools = new Set(gList.map((x) => x.school)).size > 1;
+      box.innerHTML = `<fieldset><legend class="legend">Per quale sezione?</legend><div class="chips">${gList.map((x) =>
+        `<button type="button" class="chip" data-gsec="${x.id}" aria-pressed="${x.id === gsec}">${esc(x.class)}${schools ? ' · ' + esc(x.school) : ''}</button>`).join('')}</div></fieldset>`;
+      bindChips('gsec', (v) => { gsec = v; document.getElementById('ginvOut').innerHTML = ''; });
+    });
     const showGroup = async (renew) => {
       const { data, error } = await sb.rpc('group_invite', { p_class: gsec, p_new: renew });
       if (error) return toast(friendlyError(error));
-      const sec = mySections().find((x) => x.id === gsec);
+      const sec = gList.find((x) => x.id === gsec);
       const link = `${location.origin}${location.pathname}?invito=${encodeURIComponent(data)}`;
       const text = `Ciao a tutti! Questa è Vicini di Banco, l'app della ${sec ? sec.class : 'nostra sezione'} per prestarci, regalarci e venderci le cose dei bambini e vedere chi è al parco. Si entra da qui: ${link}`;
       shareBox('ginvOut', link, text);
@@ -801,7 +812,6 @@ function renderProfile() {
       };
       document.getElementById('ginvOut').appendChild(rn);
     };
-    bindChips('gsec', (v) => { gsec = v; document.getElementById('ginvOut').innerHTML = ''; });
     ginv.onclick = async () => { ginv.disabled = true; await showGroup(false); ginv.disabled = false; };
   }
 
