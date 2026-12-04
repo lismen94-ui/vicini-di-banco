@@ -152,7 +152,7 @@ function route() {
   if (h.startsWith('#/parco')) return renderPark();
   if (h.startsWith('#/miei')) return renderMine();
   if (h.startsWith('#/profilo')) return renderProfile();
-  if (h.startsWith('#/apri')) return renderStartClass(true);
+  if (APERTURA_CLASSI && h.startsWith('#/apri')) return renderStartClass(true); // spenta per ora
   return renderBoard();
 }
 
@@ -306,7 +306,7 @@ async function renderJoin() {
     <button class="btn block big">Entra nella sezione</button>
     <button type="button" class="linkbtn quiet" id="out">Esci</button>
   </form>
-  ${info ? '' : `<div class="card stack" style="margin-top:14px">
+  ${info || !APERTURA_CLASSI ? '' : `<div class="card stack" style="margin-top:14px">
     <h2>Nessuno ti ha mandato un link?</h2>
     <p class="muted" style="margin:0">Se la tua classe non è ancora su Vicini di Banco, puoi chiedere di aprirla: appena è approvata mandi il link nel gruppo dei genitori.</p>
     <button type="button" class="btn ghost block" id="startCls">Apro la mia classe</button>
@@ -345,6 +345,14 @@ async function renderJoin() {
     start();
   };
 }
+
+// ---------------------------------------------------------------------
+// APERTURA DI NUOVE SCUOLE E CLASSI DA PARTE DEI GENITORI
+// Per ora è SPENTA: si prova solo con la Scuola dell'infanzia Michetti.
+// Il codice è tutto pronto qui sotto (renderStartClass, richieste da approvare):
+// per riaccenderla basta mettere true.
+// ---------------------------------------------------------------------
+const APERTURA_CLASSI = false;
 
 const COPYRIGHT = `<p class="muted" style="text-align:center;font-size:12px;margin:18px 0 4px">© 2026 Lisa Mennillo · Vicini di Banco · Tutti i diritti riservati</p>`;
 
@@ -914,12 +922,12 @@ function renderProfile() {
         <input class="input" id="addTok" required placeholder="Link o codice invito" aria-label="Link o codice invito">
         <button class="btn small">Aggiungi</button>
       </form>
-      <a class="linkbtn quiet" href="#/apri">La sua classe non è ancora qui? Aprila tu</a>
+      ${APERTURA_CLASSI ? '<a class="linkbtn quiet" href="#/apri">La sua classe non è ancora qui? Aprila tu</a>' : ''}
     </section>
     ${me.role === 'admin' ? `
     <section class="card stack" id="adminBox">
-      <h2>Classi da approvare</h2>
-      <div id="pendList"><p class="muted" style="margin:0">Controllo…</p></div>
+      ${APERTURA_CLASSI ? `<h2>Classi da approvare</h2>
+      <div id="pendList"><p class="muted" style="margin:0">Controllo…</p></div>` : ''}
       <h2 style="margin-top:8px">Casi da controllare</h2>
       <p class="muted" style="margin:0">Account sospesi dai genitori ("Non so chi è") o dopo 3 segnalazioni. Se è un errore, riattivali.</p>
       <div id="suspList"><p class="muted" style="margin:0">Controllo…</p></div>
