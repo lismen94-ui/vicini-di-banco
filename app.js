@@ -710,6 +710,14 @@ function renderProfile() {
         <button class="btn small">Aggiungi</button>
       </form>
     </section>
+    ${['admin', 'referente'].includes(me.role) ? `
+    <section class="card stack">
+      <h2>Link per il gruppo della sezione</h2>
+      ${sectionChips('gsec', mySections()[0].id, 'Per quale sezione?')}
+      <p class="muted" style="margin:0">Un solo link per tutta la sezione: mandalo nel gruppo WhatsApp e chi lo apre può entrare. Ti arriva un avviso per ogni nuova iscrizione. Se finisce dove non deve, rinnovalo: il vecchio smette subito di funzionare.</p>
+      <button class="btn block" id="ginv">Mostra il link di gruppo</button>
+      <div id="ginvOut"></div>
+    </section>` : ''}
     <section class="card stack">
       <h2>Invita un genitore</h2>
       ${sectionChips('isec', mySections()[0].id, 'Per quale sezione?')}
@@ -758,6 +766,44 @@ function renderProfile() {
   };
 
   setupPushCard();
+
+  const shareBox = (outId, link, text) => {
+    document.getElementById(outId).innerHTML = `
+      <div class="reply" style="word-break:break-all">${esc(link)}</div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn small ghost" data-copy>Copia link</button>
+        ${navigator.share ? '<button class="btn small" data-share>Condividi</button>' : ''}
+      </div>`;
+    const out = document.getElementById(outId);
+    out.querySelector('[data-copy]').onclick = async () => {
+      try { await navigator.clipboard.writeText(text); toast('Link copiato!'); } catch { toast('Copia non riuscita: tieni premuto sul link.'); }
+    };
+    const sh = out.querySelector('[data-share]');
+    if (sh) sh.onclick = () => navigator.share({ title: 'Vicini di Banco', text }).catch(() => {});
+  };
+
+  const ginv = document.getElementById('ginv');
+  if (ginv) {
+    let gsec = mySections()[0].id;
+    const showGroup = async (renew) => {
+      const { data, error } = await sb.rpc('group_invite', { p_class: gsec, p_new: renew });
+      if (error) return toast(friendlyError(error));
+      const sec = mySections().find((x) => x.id === gsec);
+      const link = `${location.origin}${location.pathname}?invito=${encodeURIComponent(data)}`;
+      const text = `Ciao a tutti! Questa è Vicini di Banco, l'app della ${sec ? sec.class : 'nostra sezione'} per prestarci, regalarci e venderci le cose dei bambini e vedere chi è al parco. Si entra da qui: ${link}`;
+      shareBox('ginvOut', link, text);
+      const rn = document.createElement('button');
+      rn.className = 'linkbtn quiet'; rn.style.marginTop = '8px';
+      rn.textContent = 'Rinnova il link (il vecchio smette di funzionare)';
+      rn.onclick = async () => {
+        if (rn.dataset.sure !== '1') { rn.dataset.sure = '1'; rn.textContent = 'Sicura? Tocca di nuovo per rinnovare'; return; }
+        await showGroup(true); toast('Link rinnovato: manda quello nuovo nel gruppo.');
+      };
+      document.getElementById('ginvOut').appendChild(rn);
+    };
+    bindChips('gsec', (v) => { gsec = v; document.getElementById('ginvOut').innerHTML = ''; });
+    ginv.onclick = async () => { ginv.disabled = true; await showGroup(false); ginv.disabled = false; };
+  }
 
   document.getElementById('inv').onclick = async (ev) => {
     ev.target.disabled = true;
@@ -847,8 +893,21 @@ async function pushState() {
   if (isIOS() && !isStandalone()) return 'ios-browser';
   if (Notification.permission === 'denied') return 'denied';
   const reg = await navigator.serviceWorker.ready;
-  return (await reg.pushManager.getSubscription()) ? 'on' : 'off';
+  const sub = await reg.pushManager.getSubscription();
+  if (!sub) return 'off';
+  // Il telefono è iscritto: controllo che lo sappia anche il database (se no lo risalvo)
+  const ok = await savePushSub(sub);
+  return ok ? 'on' : 'off';
 }
+
+async function savePushSub(sub) {
+  const j = sub.toJSON();
+  const { error } = await sb.from('push_subscriptions')
+    .upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth }, { onConflict: 'endpoint' });
+  if (error) { console.warn('push save', error); pushLastError = error.message || String(error); return false; }
+  return true;
+}
+let pushLastError = '';
 
 async function setupPushCard() {
   const btn = document.getElementById('pushBtn');
@@ -880,15 +939,13 @@ async function setupPushCard() {
         toast('Notifiche disattivate.');
       } else {
         if (await Notification.requestPermission() !== 'granted') { toast('Permesso non dato: niente notifiche.'); return; }
-        const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(VAPID_PUBLIC_KEY) });
-        const j = sub.toJSON();
-        const { error } = await sb.from('push_subscriptions')
-          .upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth }, { onConflict: 'endpoint' });
-        if (error) { toast(friendlyError(error)); return; }
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(VAPID_PUBLIC_KEY) });
+        if (!(await savePushSub(sub))) { toast(`Notifiche non salvate: ${pushLastError}`); return; }
         toast('Notifiche attivate!');
       }
     } catch (e) {
-      toast(friendlyError(e));
+      toast(`Notifiche non attivate: ${e && e.message ? e.message : e}`);
     } finally {
       btn.disabled = false;
       setupPushCard();
