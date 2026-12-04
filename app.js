@@ -904,11 +904,45 @@ async function pushReg() {
   return withTimeout(navigator.serviceWorker.ready, 10000, "il servizio dell'app non è partito: chiudi l'app e riaprila");
 }
 
+// Salvo con una chiamata diretta (il client Supabase a volte resta in attesa del login e non risponde)
+function authToken() {
+  const raw = localStorage.getItem('sb-' + new URL(SUPABASE_URL).hostname.split('.')[0] + '-auth-token');
+  return raw ? JSON.parse(raw).access_token : null;
+}
+
 async function savePushSub(sub) {
   const j = sub.toJSON();
-  const { error } = await sb.from('push_subscriptions')
-    .upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth }, { onConflict: 'endpoint' });
-  if (error) throw new Error(`salvataggio: ${error.message || error}`);
+  // Provo a farmi dare un token fresco (max 4 secondi), se no uso quello salvato
+  let token = null;
+  try {
+    const { data } = await withTimeout(sb.auth.getSession(), 4000, 'timeout');
+    token = data && data.session && data.session.access_token;
+  } catch { /* uso quello salvato */ }
+  token = token || authToken();
+  if (!token) throw new Error('non risulti collegata: esci e rientra');
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/push_subscriptions?on_conflict=endpoint`, {
+    method: 'POST',
+    headers: {
+      apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal',
+    },
+    body: JSON.stringify({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth }),
+  });
+  if (!res.ok) throw new Error(`salvataggio ${res.status}: ${(await res.text()).slice(0, 200)}`);
+}
+
+// Diario tecnico: scrive su Supabase con una chiamata diretta (non passa dal client, che potrebbe bloccarsi)
+function pushLog(msg) {
+  try {
+    const token = authToken();
+    if (!token) return;
+    fetch(`${SUPABASE_URL}/rest/v1/client_logs`, {
+      method: 'POST',
+      headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+      body: JSON.stringify({ msg: String(msg).slice(0, 2000), ua: navigator.userAgent.slice(0, 400) }),
+      keepalive: true,
+    }).catch(() => {});
+  } catch { /* niente */ }
 }
 
 async function setupPushCard() {
@@ -929,49 +963,57 @@ async function setupPushCard() {
   const msgs = {
     unsupported: 'Questo browser non supporta le notifiche. Su Android apri l\'app con Chrome e installala.',
     'ios-browser': "Su iPhone le notifiche funzionano solo con l'app installata sulla schermata Home: installala e apri questa pagina da lì.",
-    denied: 'Le notifiche per questa app sono bloccate: sbloccale dalle impostazioni del telefono (App → browser → Notifiche, oppure tieni premuta l\'icona dell\'app → Info app → Notifiche), poi riapri questa pagina.',
+    denied: 'Le notifiche per questa app sono bloccate: sbloccale dalle impostazioni del telefono (tieni premuta l\'icona dell\'app → Info app → Notifiche), poi riapri questa pagina.',
   };
-  if (msgs[sup]) { txt.textContent = msgs[sup]; btn.hidden = true; return; }
+  if (msgs[sup]) { txt.textContent = msgs[sup]; btn.hidden = true; pushLog(`stato: ${sup} perm=${window.Notification && Notification.permission}`); return; }
 
-  // Il pulsante funziona subito, anche mentre controllo lo stato
   show(false);
   btn.onclick = async () => {
     const turnOff = btn.dataset.on === '1';
     btn.disabled = true;
-    btn.textContent = turnOff ? 'Disattivo…' : 'Attivo…';
+    // Ogni passo ha un nome e un tempo massimo: se qualcosa si blocca lo scriviamo
+    let stepName = '';
+    const step = async (n, label, p, ms) => {
+      stepName = label;
+      btn.textContent = `${turnOff ? 'Disattivo' : 'Attivo'}… (${n}/4)`;
+      txt.textContent = `Passo ${n} di 4: ${label}…`;
+      pushLog(`passo ${n}: ${label}`);
+      return withTimeout(Promise.resolve(p), ms, `bloccato al passo ${n} (${label})`);
+    };
     try {
       if (turnOff) {
-        const reg = await pushReg();
-        const sub = await reg.pushManager.getSubscription();
+        const reg = await step(1, 'servizio app', pushReg(), 10000);
+        const sub = await step(2, 'iscrizione del telefono', reg.pushManager.getSubscription(), 8000);
         if (sub) {
-          await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
-          await sub.unsubscribe();
+          await step(3, 'cancello dal server', sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint), 10000);
+          await step(4, 'cancello dal telefono', sub.unsubscribe(), 8000);
         }
-        show(false);
-        toast('Notifiche disattivate.');
+        show(false); toast('Notifiche disattivate.'); pushLog('disattivate ok');
         return;
       }
-      const perm = await Notification.requestPermission();
+      const perm = await step(1, 'permesso', Notification.requestPermission(), 60000);
+      pushLog(`permesso: ${perm}`);
       if (perm !== 'granted') {
         show(false);
         txt.textContent = perm === 'denied' ? msgs.denied : 'Serve il tuo permesso: tocca di nuovo e scegli "Consenti".';
         return;
       }
-      const reg = await pushReg();
-      let sub = await reg.pushManager.getSubscription();
+      const reg = await step(2, 'servizio app', pushReg(), 12000);
+      let sub = await withTimeout(reg.pushManager.getSubscription(), 8000, 'bloccato leggendo l\'iscrizione');
       if (!sub) {
-        sub = await withTimeout(
-          reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(VAPID_PUBLIC_KEY) }),
-          15000, 'il telefono non ha risposto: controlla la connessione e riprova');
+        sub = await step(3, 'iscrizione del telefono', reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(VAPID_PUBLIC_KEY) }), 20000);
       }
-      await savePushSub(sub);
+      await step(4, 'salvataggio sul server', savePushSub(sub), 12000);
       show(true);
-      // Notifica di prova, così si vede subito che funziona
-      reg.showNotification('Vicini di Banco', { body: 'Notifiche attive! Ti avviseremo qui.', icon: 'icon-192.png' }).catch(() => {});
+      pushLog('attivate ok');
+      reg.showNotification('Vicini di Banco', { body: 'Notifiche attive! Ti avviseremo qui.', icon: 'icon-192.png' })
+        .catch((e) => pushLog(`notifica di prova fallita: ${e && e.message}`));
       toast('Notifiche attivate!');
     } catch (e) {
+      const m = e && e.message ? e.message : String(e);
+      pushLog(`ERRORE (${stepName}): ${m}`);
       show(turnOff);
-      txt.textContent = `Non ha funzionato: ${e && e.message ? e.message : e}. Riprova tra poco.`;
+      txt.textContent = `Non ha funzionato: ${m}.`;
     }
   };
 
@@ -979,9 +1021,9 @@ async function setupPushCard() {
   try {
     if (Notification.permission !== 'granted') return;
     const reg = await withTimeout(navigator.serviceWorker.getRegistration(), 5000, 'timeout');
-    const sub = reg && await reg.pushManager.getSubscription();
-    if (sub) { await savePushSub(sub); show(true); }
-  } catch { /* resta "Attiva" */ }
+    const sub = reg && await withTimeout(reg.pushManager.getSubscription(), 5000, 'timeout');
+    if (sub) { await withTimeout(savePushSub(sub), 8000, 'timeout'); show(true); }
+  } catch (e) { pushLog(`controllo stato: ${e && e.message}`); }
 }
 
 // ---------------------------------------------------------------------
