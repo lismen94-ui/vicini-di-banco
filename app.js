@@ -51,6 +51,8 @@ function timeAgo(iso) {
 
 const hhmm = (iso) => new Date(iso).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
 const initial = (name) => esc((name || '?').trim().charAt(0).toUpperCase());
+const REL = { nonno: 'nonna/o', familiare: 'familiare' };
+const relTag = (r) => (REL[r] ? ` <span class="tag">${REL[r]}</span>` : '');
 
 const KIND = {
   cerco: { label: 'CERCO IN PRESTITO', short: 'Cerco', hint: 'in prestito', what: 'Cosa ti serve?', ph: 'Es. seggiolino auto' },
@@ -228,7 +230,14 @@ async function renderJoin() {
       <p class="muted" style="margin:0">Per entrare ti serve l'invito di un genitore della tua sezione. Apri il link che ti ha mandato, oppure incolla qui il link o il codice invito.</p>
       <div class="field"><label for="invito">Link o codice invito</label>
         <input class="input" id="invito" required value="${esc(invito)}"></div>`}
-    <div class="field"><label for="name">Come ti chiamano gli altri genitori?</label>
+    <fieldset><legend class="legend">Chi sei per il bambino o la bambina?</legend>
+      <div class="chips">
+        <button type="button" class="chip" data-rel="genitore" aria-pressed="true">Genitore</button>
+        <button type="button" class="chip" data-rel="nonno" aria-pressed="false">Nonna o nonno</button>
+        <button type="button" class="chip" data-rel="familiare" aria-pressed="false">Altro familiare</button>
+      </div>
+    </fieldset>
+    <div class="field"><label for="name">Come ti chiamano gli altri?</label>
       <input class="input" id="name" required minlength="2" maxlength="40" placeholder="Es. Giulia, mamma di Leo">
       <p class="hint">Solo il nome: niente cognome dei bambini.</p></div>
     <label style="display:flex;gap:10px;align-items:flex-start;font-size:13px">
@@ -240,6 +249,13 @@ async function renderJoin() {
     <button type="button" class="linkbtn quiet" id="out">Esci</button>
   </form>`;
   document.getElementById('out').onclick = () => sb.auth.signOut();
+  let rel = 'genitore';
+  const ph = { genitore: 'Es. Giulia, mamma di Leo', nonno: 'Es. Nonna Rita, nonna di Leo', familiare: 'Es. Marco, zio di Leo' };
+  app.querySelectorAll('[data-rel]').forEach((b) => b.onclick = () => {
+    rel = b.dataset.rel;
+    app.querySelectorAll('[data-rel]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    document.getElementById('name').placeholder = ph[rel];
+  });
   const f = document.getElementById('f');
   f.onsubmit = async (e) => {
     e.preventDefault();
@@ -251,6 +267,7 @@ async function renderJoin() {
     const { error } = await sb.rpc('join_with_invite', {
       p_token: token,
       p_name: document.getElementById('name').value,
+      p_relation: rel,
     });
     btn.disabled = false;
     if (error) {
@@ -309,7 +326,7 @@ async function renderBoard() {
 async function loadParkCard() {
   const box = document.getElementById('park');
   const { data, error } = await sb.from('park_checkins')
-    .select('id, place, until, author_id, author:author_id(display_name)')
+    .select('id, place, until, author_id, author:author_id(display_name, relation)')
     .gt('until', new Date().toISOString())
     .order('until', { ascending: true });
   if (!box) return;
@@ -320,7 +337,7 @@ async function loadParkCard() {
       <span class="pill ${n ? '' : 'grey'}">${n ? `${n} ADESSO` : 'NESSUNO'}</span></div>
     ${n ? `<ul class="park-list">${data.map((c) => `
       <li><span class="avatar" aria-hidden="true">${initial(c.author?.display_name)}</span>
-        <span class="grow"><b>${esc(c.author?.display_name || 'Un genitore')}</b> · ${esc(c.place)}</span>
+        <span class="grow"><b>${esc(c.author?.display_name || 'Un genitore')}</b>${relTag(c.author?.relation)} · ${esc(c.place)}</span>
         <span class="time">fino alle ${hhmm(c.until)}</span></li>`).join('')}</ul>`
       : '<p class="muted" style="margin:8px 0 10px">Per ora non c\'è nessuno. Sii il primo!</p>'}
     <a class="btn block" href="#/parco">Sono al parco anch'io</a>`;
@@ -329,7 +346,7 @@ async function loadParkCard() {
 async function loadFeed() {
   const feed = document.getElementById('feed');
   let q = sb.from('posts')
-    .select('id, kind, title, details, needed_by, scope, created_at, author_id, author:author_id(display_name)')
+    .select('id, kind, title, details, needed_by, scope, created_at, author_id, author:author_id(display_name, relation)')
     .eq('status', 'aperto')
     .gt('created_at', new Date(Date.now() - 30 * 864e5).toISOString())
     .order('created_at', { ascending: false })
@@ -356,7 +373,7 @@ function postitHTML(p) {
     <p class="title">${esc(p.title)}</p>
     ${p.details ? `<p class="details">${esc(p.details)}</p>` : ''}
     <div class="foot">
-      <span>${esc(p.author?.display_name || 'Un genitore')} · ${p.kind === 'cerco' ? 'serve' : 'disponibile'} ${WHEN[p.needed_by].toLowerCase()}</span>
+      <span>${esc(p.author?.display_name || 'Un genitore')}${relTag(p.author?.relation)} · ${p.kind === 'cerco' ? 'serve' : 'disponibile'} ${WHEN[p.needed_by].toLowerCase()}</span>
       <span class="spacer"></span>
       ${mine ? '<a href="#/miei" class="linkbtn">È tuo · vedi risposte</a>' : `
         <button class="linkbtn" data-reply="${p.id}">${p.kind === 'cerco' ? 'Ce l\'ho io' : p.kind === 'regalo' ? 'Lo prendo io' : 'Chiedi'}</button>
@@ -555,7 +572,7 @@ async function renderMine() {
   <div id="list" class="postits" style="margin-top:14px"><p class="muted">Carico…</p></div>
   ${nav('#/miei')}`;
   const { data, error } = await sb.from('posts')
-    .select('id, kind, title, details, needed_by, scope, status, created_at, replies(id, message, created_at, author:author_id(display_name))')
+    .select('id, kind, title, details, needed_by, scope, status, created_at, replies(id, message, created_at, author:author_id(display_name, relation))')
     .eq('author_id', me.id)
     .order('created_at', { ascending: false })
     .limit(50);
@@ -571,7 +588,7 @@ async function renderMine() {
       <div class="stack" style="gap:6px;margin-top:8px">
         ${(p.replies || []).length ? p.replies
           .sort((a, b) => a.created_at.localeCompare(b.created_at))
-          .map((r) => `<div class="reply"><b>${esc(r.author?.display_name || 'Un genitore')}</b> · ${timeAgo(r.created_at)}<br>${esc(r.message)}</div>`).join('')
+          .map((r) => `<div class="reply"><b>${esc(r.author?.display_name || 'Un genitore')}</b>${relTag(r.author?.relation)} · ${timeAgo(r.created_at)}<br>${esc(r.message)}</div>`).join('')
           : '<p class="muted" style="margin:0">Ancora nessuna risposta.</p>'}
       </div>
       <div class="foot"><span class="spacer"></span>
