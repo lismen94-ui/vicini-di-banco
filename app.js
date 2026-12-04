@@ -69,8 +69,8 @@ const icon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICO
 // Codici arrivati da un link di invito (?invito=...&classe=...)
 (function keepInviteFromUrl() {
   const p = new URLSearchParams(location.search);
-  if (p.get('invito')) sessionStorage.setItem('vdb_invito', p.get('invito'));
-  if (p.get('classe')) sessionStorage.setItem('vdb_classe', p.get('classe'));
+  if (p.get('invito')) localStorage.setItem('vdb_invito', p.get('invito'));
+  if (p.get('classe')) localStorage.setItem('vdb_classe', p.get('classe'));
   if (p.get('invito') || p.get('classe')) history.replaceState(null, '', location.pathname + location.hash);
 })();
 
@@ -138,21 +138,21 @@ function renderLogin(step = 'email', email = '') {
   <div class="card stack" style="margin-top:18px">
     ${step === 'email' ? `
       <h2>Entra</h2>
-      <p class="muted" style="margin:0">Ti mandiamo un codice via email. Niente password da ricordare.</p>
+      <p class="muted" style="margin:0">Ti mandiamo un'email per entrare. Niente password da ricordare.</p>
       <form id="f" class="stack">
         <div class="field"><label for="email">La tua email</label>
           <input class="input" id="email" type="email" autocomplete="email" required value="${esc(email)}"></div>
         <p class="error" id="err" hidden></p>
-        <button class="btn block big">Mandami il codice</button>
+        <button class="btn block big">Mandami l'email</button>
       </form>` : `
       <h2>Controlla l'email</h2>
-      <p class="muted" style="margin:0">Abbiamo scritto a <b>${esc(email)}</b>. Inserisci il codice che trovi nel messaggio.</p>
+      <p class="muted" style="margin:0">Abbiamo scritto a <b>${esc(email)}</b>. Apri l'email e tocca il link per entrare. Se nell'email trovi un codice, scrivilo qui sotto.</p>
       <form id="f" class="stack">
         <div class="field"><label for="code">Codice</label>
           <input class="input" id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" required></div>
         <p class="error" id="err" hidden></p>
         <button class="btn block big">Entra</button>
-        <button type="button" class="linkbtn quiet" id="again">Cambia email o rimanda il codice</button>
+        <button type="button" class="linkbtn quiet" id="again">Cambia email o rimanda l'email</button>
       </form>`}
   </div>`;
 
@@ -192,8 +192,8 @@ function renderLogin(step = 'email', email = '') {
 // ---------------------------------------------------------------------
 
 function renderJoin() {
-  const invito = sessionStorage.getItem('vdb_invito') || '';
-  const classe = sessionStorage.getItem('vdb_classe') || '';
+  const invito = localStorage.getItem('vdb_invito') || '';
+  const classe = localStorage.getItem('vdb_classe') || '';
   app.innerHTML = `
   <header class="top"><div>
     <h1>Benvenuto!</h1>
@@ -231,7 +231,7 @@ function renderJoin() {
       const err = document.getElementById('err');
       err.textContent = friendlyError(error); err.hidden = false; return;
     }
-    sessionStorage.removeItem('vdb_invito'); sessionStorage.removeItem('vdb_classe');
+    localStorage.removeItem('vdb_invito'); localStorage.removeItem('vdb_classe');
     location.hash = '#/bacheca';
     start();
   };
