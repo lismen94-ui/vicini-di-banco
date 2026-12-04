@@ -29,10 +29,14 @@ function toast(msg) {
 function friendlyError(err) {
   const m = (err && (err.message || err.error_description)) || String(err);
   if (/duplicate key.*reports/i.test(m)) return 'Hai già segnalato questa persona.';
-  if (/rate limit|too many/i.test(m)) return 'Troppi tentativi: riprova tra qualche minuto.';
-  if (/Failed to fetch|NetworkError/i.test(m)) return 'Connessione assente. Riprova.';
-  if (/Token has expired|invalid.*otp|otp.*invalid/i.test(m)) return 'Codice sbagliato o scaduto.';
-  return m;
+  if (/rate limit|too many|after \d+ seconds/i.test(m)) return 'Troppi tentativi: riprova tra qualche minuto.';
+  if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return 'Connessione assente. Riprova.';
+  if (/Token has expired|invalid.*otp|otp.*invalid|expired/i.test(m)) return 'Codice sbagliato o scaduto.';
+  if (/permission denied|row-level security|not authorized|JWT/i.test(m)) return 'Non hai il permesso per farlo. Se pensi sia un errore, esci e rientra.';
+  if (/invalid.*email|email.*invalid/i.test(m)) return "Controlla l'email: sembra scritta male.";
+  // I messaggi che arrivano dal nostro database sono già in italiano
+  if (/^(Account|Invito|Sei già|Codice|Devi|Hai già)/.test(m)) return m;
+  return 'Qualcosa non ha funzionato. Riprova tra poco.';
 }
 
 function timeAgo(iso) {
