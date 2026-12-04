@@ -1,6 +1,6 @@
 // Vicini di Banco — logica dell'app (JavaScript semplice, nessun framework)
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY } from './config.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.getElementById('app');
@@ -697,6 +697,11 @@ function renderProfile() {
       <div id="invOut"></div>
     </section>
     <section class="card stack">
+      <h2>Notifiche</h2>
+      <p class="muted" style="margin:0" id="pushTxt">Ricevi un avviso sul telefono quando qualcuno risponde a un tuo annuncio.</p>
+      <button class="btn block" id="pushBtn">Attiva le notifiche</button>
+    </section>
+    <section class="card stack">
       <h2>Il tuo nome</h2>
       <form id="nf" class="row">
         <input class="input" id="nm" required minlength="2" maxlength="40" value="${esc(me.name)}" aria-label="Il tuo nome">
@@ -730,6 +735,8 @@ function renderProfile() {
     if (error) return toast(friendlyError(error));
     me.name = name; toast('Nome aggiornato.'); renderProfile();
   };
+
+  setupPushCard();
 
   document.getElementById('inv').onclick = async (ev) => {
     ev.target.disabled = true;
@@ -801,6 +808,72 @@ function renderInstallBox() {
 }
 
 setTimeout(renderInstallBox, 2000);
+
+// ---------------------------------------------------------------------
+// Notifiche sul telefono (per ora: "qualcuno ha risposto al tuo annuncio")
+// ---------------------------------------------------------------------
+
+const b64ToU8 = (s) => {
+  const pad = '='.repeat((4 - (s.length % 4)) % 4);
+  const raw = atob((s + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+};
+
+async function pushState() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    return isIOS() && !isStandalone() ? 'ios-browser' : 'unsupported';
+  }
+  if (isIOS() && !isStandalone()) return 'ios-browser';
+  if (Notification.permission === 'denied') return 'denied';
+  const reg = await navigator.serviceWorker.ready;
+  return (await reg.pushManager.getSubscription()) ? 'on' : 'off';
+}
+
+async function setupPushCard() {
+  const btn = document.getElementById('pushBtn');
+  const txt = document.getElementById('pushTxt');
+  if (!btn) return;
+  const st = await pushState();
+  const msgs = {
+    unsupported: 'Questo telefono o browser non supporta le notifiche.',
+    'ios-browser': "Su iPhone le notifiche funzionano solo con l'app installata sulla schermata Home: installala e apri questa pagina da lì.",
+    denied: 'Hai bloccato le notifiche per questa app: riattivale dalle impostazioni del telefono.',
+  };
+  if (msgs[st]) { txt.textContent = msgs[st]; btn.hidden = true; return; }
+  btn.hidden = false;
+  btn.textContent = st === 'on' ? 'Disattiva le notifiche' : 'Attiva le notifiche';
+  btn.classList.toggle('ghost', st === 'on');
+  txt.textContent = st === 'on'
+    ? 'Notifiche attive: ti avvisiamo quando qualcuno risponde a un tuo annuncio.'
+    : 'Ricevi un avviso sul telefono quando qualcuno risponde a un tuo annuncio.';
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      if (st === 'on') {
+        const sub = await reg.pushManager.getSubscription();
+        if (sub) {
+          await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
+          await sub.unsubscribe();
+        }
+        toast('Notifiche disattivate.');
+      } else {
+        if (await Notification.requestPermission() !== 'granted') { toast('Permesso non dato: niente notifiche.'); return; }
+        const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(VAPID_PUBLIC_KEY) });
+        const j = sub.toJSON();
+        const { error } = await sb.from('push_subscriptions')
+          .upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth }, { onConflict: 'endpoint' });
+        if (error) { toast(friendlyError(error)); return; }
+        toast('Notifiche attivate!');
+      }
+    } catch (e) {
+      toast(friendlyError(e));
+    } finally {
+      btn.disabled = false;
+      setupPushCard();
+    }
+  };
+}
 
 // ---------------------------------------------------------------------
 // PWA: installabile sul telefono
