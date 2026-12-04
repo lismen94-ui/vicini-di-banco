@@ -211,3 +211,19 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 .reply b { font-weight: 800; }
 
 @media (prefers-reduced-motion: reduce) { .postit { transform: none !important; } }
+
+/* Riquadro "installa l'app" */
+.install {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(88px + env(safe-area-inset-bottom)); z-index: 15;
+  width: min(440px, calc(100% - 32px));
+  background: var(--yellow); border: 2px solid var(--ink); border-radius: 14px;
+  padding: 12px 44px 12px 14px; box-shadow: 3px 3px 0 var(--ink); font-size: 14px;
+}
+.install p { margin: 0 0 8px; }
+.install p:last-child { margin: 0; }
+.install-x {
+  position: absolute; top: 4px; right: 4px; width: 40px; height: 40px;
+  border: 0; background: none; font-size: 24px; line-height: 1; cursor: pointer; color: var(--ink);
+}
+.install svg { width: 18px; height: 18px; vertical-align: -3px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
