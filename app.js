@@ -285,7 +285,7 @@ async function renderJoin() {
     ${info ? `
       <div class="reply" style="background:var(--yellow)"><b>Stai entrando in:</b><br>
         <span style="font-family:var(--hand);font-size:24px;line-height:1.1">${esc(info.school)} · ${esc(info.class)}</span></div>` : `
-      <p class="muted" style="margin:0">Per entrare ti serve l'invito di un genitore della tua sezione. Apri il link che ti ha mandato, oppure incolla qui il link o il codice invito.</p>
+      <p class="muted" style="margin:0">Per entrare ti serve l'invito di qualcuno della tua sezione. Apri il link che ti ha mandato, oppure incolla qui il link o il codice invito.</p>
       <div class="field"><label for="invito">Link o codice invito</label>
         <input class="input" id="invito" required value="${esc(invito)}"></div>`}
     <fieldset><legend class="legend">Chi sei per il bambino o la bambina?</legend>
@@ -308,7 +308,7 @@ async function renderJoin() {
   </form>
   ${info || !APERTURA_CLASSI ? '' : `<div class="card stack" style="margin-top:14px">
     <h2>Nessuno ti ha mandato un link?</h2>
-    <p class="muted" style="margin:0">Se la tua classe non è ancora su Vicini di Banco, puoi chiedere di aprirla: appena è approvata mandi il link nel gruppo dei genitori.</p>
+    <p class="muted" style="margin:0">Se la tua classe non è ancora su Vicini di Banco, puoi chiedere di aprirla: appena è approvata mandi il link nel gruppo delle famiglie.</p>
     <button type="button" class="btn ghost block" id="startCls">Apro la mia classe</button>
   </div>`}
   ${COPYRIGHT}`;
@@ -392,7 +392,7 @@ async function loadPending() {
     <li style="flex-wrap:wrap">
       <span class="avatar" aria-hidden="true">${initial(c.class)}</span>
       <span class="grow"><b>${esc(c.class)}</b> · ${esc(c.school)}${c.new_school ? ' <span class="tag">scuola nuova</span>' : ''}<br>
-        <span class="muted" style="font-size:13px">${esc(c.city)} · aperta da ${esc(c.opened_by || 'un genitore')}</span></span>
+        <span class="muted" style="font-size:13px">${esc(c.city)} · aperta da ${esc(c.opened_by || 'qualcuno')}</span></span>
       <span style="flex-basis:100%;display:flex;gap:6px;justify-content:flex-end;margin-top:6px">
         <button class="btn small ghost" data-rej="${c.id}">Rifiuta</button>
         <button class="btn small" data-ok="${c.id}">Approva</button></span>
@@ -415,7 +415,7 @@ function renderPending() {
   <header class="top"><div><h1>Quasi fatto!</h1><p class="sub">${esc(p.class || '')} · ${esc(p.school || '')}</p></div></header>
   <div class="card stack" style="margin-top:18px">
     <p style="margin:0">La tua classe è <b>in attesa di approvazione</b>. Le classi e le scuole nuove le controlla l'amministratrice, per evitare doppioni e classi finte.</p>
-    <p class="muted" style="margin:0">Appena è approvata ti arriva un avviso (se hai le notifiche attive) e trovi il link da mandare nel gruppo dei genitori.</p>
+    <p class="muted" style="margin:0">Appena è approvata ti arriva un avviso (se hai le notifiche attive) e trovi il link da mandare nel gruppo delle famiglie.</p>
     <button class="btn block" id="again">Controlla di nuovo</button>
     <button class="btn ghost" id="out">Esci</button>
   </div>
@@ -429,7 +429,7 @@ async function renderStartClass(hasProfile) {
   app.innerHTML = `
   <header class="top"><div>
     <h1>Apri la tua classe</h1>
-    <p class="sub">Poi mandi il link nel gruppo dei genitori.</p>
+    <p class="sub">Poi mandi il link nel gruppo delle famiglie.</p>
   </div></header>
   <form id="sf" class="card stack" style="margin-top:18px">
     <div class="field"><label for="city">Città</label>
@@ -456,7 +456,7 @@ async function renderStartClass(hasProfile) {
       <input type="checkbox" id="rules" required style="width:20px;height:20px;margin-top:2px">
       <span>Accetto le regole: rispetto, niente attività commerciali, niente foto di bambini senza permesso. Dopo 3 segnalazioni l'account viene sospeso.</span>
     </label>`}
-    <p class="muted" style="margin:0;font-size:13px">Se la classe c'è già, non si può riaprire: chiedi il link a un genitore di quella classe.</p>
+    <p class="muted" style="margin:0;font-size:13px">Se la classe c'è già, non si può riaprire: chiedi il link a una famiglia di quella classe.</p>
     <p class="error" id="err" hidden></p>
     <p class="muted" style="margin:0;font-size:13px">Le classi nuove vengono controllate prima di essere attivate: di solito in giornata.</p>
     <button class="btn block big">Chiedi di aprire la classe</button>
@@ -476,7 +476,7 @@ async function renderStartClass(hasProfile) {
   const showClasses = () => {
     const s = known.find((k) => k.school.toLowerCase().replace(/\s+/g, '') === schoolEl.value.toLowerCase().replace(/\s+/g, ''));
     document.getElementById('clsHint').textContent = s && s.classes.length
-      ? `Già su Vicini di Banco: ${s.classes.join(', ')}. Per queste chiedi il link ai genitori.` : '';
+      ? `Già su Vicini di Banco: ${s.classes.join(', ')}. Per queste chiedi il link alle famiglie della classe.` : '';
   };
   const loadSchools = async () => {
     if (cityEl.value.trim().length < 2) return;
@@ -587,7 +587,7 @@ async function loadArrivals() {
     const { error: e } = await sb.rpc('flag_unknown', { p_target: b.dataset.unknown });
     if (e) { b.disabled = false; return toast(friendlyError(e)); }
     markSeen(b.dataset.unknown);
-    toast('Grazie, segnalato. Se anche un altro genitore non sa chi è, l\'account viene sospeso.');
+    toast('Grazie, segnalato. Se anche qualcun altro della sezione non sa chi è, l\'account viene sospeso.');
     loadArrivals();
   });
 }
@@ -606,7 +606,7 @@ async function loadParkCard() {
       <span class="pill ${n ? '' : 'grey'}">${n ? `${n} ADESSO` : 'NESSUNO'}</span></div>
     ${n ? `<ul class="park-list">${data.map((c) => `
       <li><span class="avatar" aria-hidden="true">${initial(c.author?.display_name)}</span>
-        <span class="grow"><b>${esc(c.author?.display_name || 'Un genitore')}</b>${relTag(c.author?.relation)} · ${esc(c.place)}</span>
+        <span class="grow"><b>${esc(c.author?.display_name || 'Qualcuno')}</b>${relTag(c.author?.relation)} · ${esc(c.place)}</span>
         <span class="time">fino alle ${hhmm(c.until)}</span></li>`).join('')}</ul>`
       : '<p class="muted" style="margin:8px 0 10px">Per ora non c\'è nessuno. Sii il primo!</p>'}
     <a class="btn block" href="#/parco">Sono al parco anch'io</a>`;
@@ -643,7 +643,7 @@ function postitHTML(p) {
     ${p.details ? `<p class="details">${esc(p.details)}</p>` : ''}
     ${p.kind === 'vendo' ? `<p class="fine">${VENDO_NOTE}</p>` : ''}
     <div class="foot">
-      <span>${esc(p.author?.display_name || 'Un genitore')}${relTag(p.author?.relation)} · ${p.kind === 'cerco' ? 'serve' : 'disponibile'} ${WHEN[p.needed_by].toLowerCase()}</span>
+      <span>${esc(p.author?.display_name || 'Qualcuno')}${relTag(p.author?.relation)} · ${p.kind === 'cerco' ? 'serve' : 'disponibile'} ${WHEN[p.needed_by].toLowerCase()}</span>
       <span class="spacer"></span>
       ${mine ? '<a href="#/miei" class="linkbtn">È tuo · vedi risposte</a>' : `
         <button class="linkbtn" data-reply="${p.id}">${p.kind === 'cerco' ? 'Ce l\'ho io' : p.kind === 'regalo' ? 'Lo prendo io' : p.kind === 'vendo' ? 'Mi interessa' : 'Chiedi'}</button>
@@ -675,7 +675,7 @@ function openDialog(html, onSubmit) {
 function openReply(p) {
   if (!p) return;
   openDialog(`<form class="stack">
-    <h2>Rispondi a ${esc(p.author?.display_name || 'questo genitore')}</h2>
+    <h2>Rispondi a ${esc(p.author?.display_name || 'questa persona')}</h2>
     <p class="muted" style="margin:0">«${esc(p.title)}»</p>
     <div class="field"><label for="msg">Il tuo messaggio</label>
       <textarea class="textarea" id="msg" required maxlength="300">${p.kind === 'cerco' ? 'Ce l\'ho io! ' : ''}</textarea>
@@ -692,7 +692,7 @@ function openReply(p) {
 function openReport(p) {
   if (!p) return;
   openDialog(`<form class="stack">
-    <h2>Segnala ${esc(p.author?.display_name || 'questo genitore')}</h2>
+    <h2>Segnala ${esc(p.author?.display_name || 'questa persona')}</h2>
     <p class="muted" style="margin:0">Usalo solo per comportamenti scorretti. Dopo 3 segnalazioni da persone diverse l'account viene sospeso e controllato.</p>
     <div class="field"><label for="why">Cosa è successo?</label>
       <textarea class="textarea" id="why" required minlength="3" maxlength="300"></textarea></div>
@@ -716,8 +716,8 @@ const isSeggiolino = (t) => /seggiolin|ovetto|alzatin|rialzo|i-?size|isofix/i.te
 function renderNew() {
   const st = { kind: 'cerco', when: 'domani', scope: 'scuola', sec: mySections()[0].id };
   const scopeNote = {
-    classe: mySections().length > 1 ? 'Lo vedono solo i genitori della sezione scelta sopra.' : 'Lo vedono solo i genitori della tua classe.',
-    scuola: 'Lo vedono tutti i genitori della tua scuola.',
+    classe: mySections().length > 1 ? 'Lo vedono solo le famiglie della sezione scelta sopra.' : 'Lo vedono solo le famiglie della tua classe.',
+    scuola: 'Lo vedono tutte le famiglie della tua scuola.',
     citta: `Lo vedono le famiglie di tutte le scuole di ${me.city}.`,
   };
   app.innerHTML = `
@@ -804,7 +804,7 @@ async function renderPark() {
   <div class="stack" style="margin-top:10px">
     <div id="mine"></div>
     <form id="f" class="card stack">
-      <p class="muted" style="margin:0">Lo vedono solo i genitori della tua scuola, e sparisce da solo all'ora che scegli.</p>
+      <p class="muted" style="margin:0">Lo vedono solo le famiglie della tua scuola, e sparisce da solo all'ora che scegli.</p>
       ${manySchools() ? sectionChips('psec', psec, 'Per quale scuola?') : ''}
       <div class="field"><label for="place">Dove sei?</label>
         <input class="input" id="place" list="places" required minlength="2" maxlength="60" placeholder="Es. Parco della Rotonda">
@@ -851,7 +851,7 @@ async function renderPark() {
     });
     btn.disabled = false;
     if (error) { err.textContent = friendlyError(error); err.hidden = false; return; }
-    toast('Fatto! Gli altri genitori ti vedono al parco.');
+    toast('Fatto! Le altre famiglie ti vedono al parco.');
     location.hash = '#/bacheca';
   };
 }
@@ -882,7 +882,7 @@ async function renderMine() {
       <div class="stack" style="gap:6px;margin-top:8px">
         ${(p.replies || []).length ? p.replies
           .sort((a, b) => a.created_at.localeCompare(b.created_at))
-          .map((r) => `<div class="reply"><b>${esc(r.author?.display_name || 'Un genitore')}</b>${relTag(r.author?.relation)} · ${timeAgo(r.created_at)}<br>${esc(r.message)}</div>`).join('')
+          .map((r) => `<div class="reply"><b>${esc(r.author?.display_name || 'Qualcuno')}</b>${relTag(r.author?.relation)} · ${timeAgo(r.created_at)}<br>${esc(r.message)}</div>`).join('')
           : '<p class="muted" style="margin:0">Ancora nessuna risposta.</p>'}
       </div>
       <div class="foot"><span class="spacer"></span>
@@ -917,7 +917,7 @@ function renderProfile() {
       <ul class="park-list" style="margin:0">${mySections().map((x) => `
         <li><span class="avatar" aria-hidden="true">${initial(x.class.replace(/^Sezione\s+/i, ''))}</span>
           <span class="grow"><b>${esc(x.class)}</b> · ${esc(x.school)}${x.approved === false ? ' <span class="tag">in attesa di approvazione</span>' : ''}</span></li>`).join('')}</ul>
-      <p class="muted" style="margin:0">Hai un altro figlio in un'altra sezione o scuola? Incolla il link che ti hanno mandato i genitori di quella classe.</p>
+      <p class="muted" style="margin:0">Hai un altro figlio in un'altra sezione o scuola? Incolla il link che ti hanno mandato le famiglie di quella classe.</p>
       <form id="addSec" class="row">
         <input class="input" id="addTok" required placeholder="Link o codice invito" aria-label="Link o codice invito">
         <button class="btn small">Aggiungi</button>
@@ -929,18 +929,18 @@ function renderProfile() {
       ${APERTURA_CLASSI ? `<h2>Classi da approvare</h2>
       <div id="pendList"><p class="muted" style="margin:0">Controllo…</p></div>` : ''}
       <h2 style="margin-top:8px">Casi da controllare</h2>
-      <p class="muted" style="margin:0">Account sospesi dai genitori ("Non so chi è") o dopo 3 segnalazioni. Se è un errore, riattivali.</p>
+      <p class="muted" style="margin:0">Account sospesi dalle famiglie ("Non so chi è") o dopo 3 segnalazioni. Se è un errore, riattivali.</p>
       <div id="suspList"><p class="muted" style="margin:0">Controllo…</p></div>
     </section>` : ''}
     <section class="card stack">
       <h2>Link per il gruppo della classe</h2>
       <div id="gsecBox"></div>
-      <p class="muted" style="margin:0">Un solo link per tutta la classe: mandalo nel gruppo WhatsApp dei genitori e chi lo apre può entrare. Chi entra compare tra i "Nuovi arrivati" e i genitori della classe possono dire se non lo conoscono.</p>
+      <p class="muted" style="margin:0">Un solo link per tutta la classe: mandalo nel gruppo WhatsApp della classe: possono entrare genitori, nonni e altri familiari. Chi entra compare tra i "Nuovi arrivati" e chi è nella classe può dire se non lo conosce.</p>
       <button class="btn block" id="ginv">Mostra il link di gruppo</button>
       <div id="ginvOut"></div>
     </section>
     <section class="card stack">
-      <h2>Invita un genitore</h2>
+      <h2>Invita un familiare</h2>
       ${sectionChips('isec', mySections()[0].id, 'Per quale sezione?')}
       <p class="muted" style="margin:0">Invita solo persone che conosci: nell'app si vede chi ha invitato chi. Ogni invito vale una volta e scade dopo 14 giorni.</p>
       <button class="btn block" id="inv">Crea un link di invito</button>
