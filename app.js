@@ -151,6 +151,7 @@ function route() {
   if (!me || me.status !== 'active') return;
   const h = location.hash || '#/bacheca';
   if (h.startsWith('#/nuovo')) return renderNew();
+  if (h.startsWith('#/modifica/')) return renderNew(h.slice('#/modifica/'.length));
   if (h.startsWith('#/parco')) return renderPark();
   if (h.startsWith('#/miei')) return renderMine();
   if (h.startsWith('#/profilo')) return renderProfile();
@@ -770,15 +771,24 @@ const VENDO_NOTE = "Accordi e pagamento sono tra di voi: l'app non gestisce sold
 const SEGGIOLINO_NOTE = "Seggiolino auto: indica l'omologazione (R44 o R129/i-Size) e se ha mai fatto un incidente.";
 const isSeggiolino = (t) => /seggiolin|ovetto|alzatin|rialzo|i-?size|isofix/i.test(t || '');
 
-function renderNew() {
+async function renderNew(editId) {
   const st = { kind: 'cerco', when: 'domani', scope: 'scuola', sec: mySections()[0].id };
+  // Modifica di un annuncio già pubblicato: carico i dati (la sezione non si cambia)
+  let old = null;
+  if (editId) {
+    const { data } = await sb.from('posts').select('id, kind, title, details, price, needed_by, scope, author_id')
+      .eq('id', editId).maybeSingle();
+    if (!data || data.author_id !== me.id) { toast('Annuncio non trovato.'); location.hash = '#/miei'; return; }
+    old = data;
+    Object.assign(st, { kind: data.kind, when: data.needed_by || st.when, scope: data.scope });
+  }
   const scopeNote = {
     classe: mySections().length > 1 ? 'Lo vedono solo le famiglie della sezione scelta sopra.' : 'Lo vedono solo le famiglie della tua classe.',
     scuola: 'Lo vedono tutte le famiglie della tua scuola.',
     citta: `Lo vedono le famiglie di tutte le scuole di ${esc(me.city)}.`,
   };
   app.innerHTML = `
-  ${backHeader('Nuovo annuncio')}
+  ${backHeader(old ? 'Modifica annuncio' : 'Nuovo annuncio')}
   <form id="f" class="stack" style="margin-top:10px">
     <fieldset><legend class="legend">Che tipo di annuncio?</legend>
       <div class="types">${Object.entries(KIND).map(([k, v]) =>
@@ -797,16 +807,25 @@ function renderNew() {
       <div class="chips">${Object.entries(WHEN).map(([k, v]) =>
         `<button type="button" class="chip" data-when="${k}" aria-pressed="${k === st.when}">${v}</button>`).join('')}</div>
     </fieldset>
-    ${sectionChips('sec', st.sec, 'Per quale sezione?')}
+    ${old ? '' : sectionChips('sec', st.sec, 'Per quale sezione?')}
     <fieldset><legend class="legend">Chi lo vede?</legend>
       <div class="seg">${Object.entries(SCOPE).map(([k, v]) =>
         `<button type="button" data-scope="${k}" aria-pressed="${k === st.scope}">${k === 'citta' ? esc(me.city.split(' ')[0]) : v}</button>`).join('')}</div>
       <p class="hint" id="scopeNote" style="margin-top:6px">${esc(scopeNote[st.scope])}</p>
     </fieldset>
     <p class="error" id="err" hidden></p>
-    <button class="btn block big">Attacca in bacheca</button>
+    <button class="btn block big">${old ? 'Salva le modifiche' : 'Attacca in bacheca'}</button>
   </form>
   ${nav('')}`;
+  if (old) {
+    document.getElementById('title').value = old.title;
+    document.getElementById('details').value = old.details || '';
+    if (old.price != null) document.getElementById('price').value = old.price;
+    document.getElementById('what').textContent = KIND[st.kind].what;
+    document.getElementById('whenL').textContent = st.kind === 'cerco' ? 'Quando ti serve?' : 'Disponibile da';
+    document.getElementById('priceF').hidden = st.kind !== 'vendo';
+    document.getElementById('scopeNote').textContent = scopeNote[st.scope];
+  }
 
   const pick = (attr, key) => app.querySelectorAll(`[data-${attr}]`).forEach((b) => b.onclick = () => {
     st[key] = b.dataset[attr];
@@ -836,15 +855,17 @@ function renderNew() {
     const details = document.getElementById('details').value.trim();
     const priceRaw = document.getElementById('price').value.trim();
     const price = st.kind === 'vendo' && priceRaw !== '' ? Math.round(Number(priceRaw)) : null;
-    const { error } = await sb.from('posts').insert({
+    const fields = {
       kind: st.kind, title: document.getElementById('title').value.trim(),
-      details: details || null, needed_by: st.when, scope: st.scope, class_id: st.sec,
-      ...(price != null ? { price } : {}),
-    });
+      details: details || null, needed_by: st.when, scope: st.scope, price,
+    };
+    const { error } = old
+      ? await sb.from('posts').update(fields).eq('id', old.id)
+      : await sb.from('posts').insert({ ...fields, class_id: st.sec });
     btn.disabled = false;
     if (error) { const err = document.getElementById('err'); err.textContent = friendlyError(error); err.hidden = false; return; }
-    toast('Annuncio attaccato in bacheca!');
-    location.hash = '#/bacheca';
+    toast(old ? 'Annuncio aggiornato!' : 'Annuncio attaccato in bacheca!');
+    location.hash = old ? '#/miei' : '#/bacheca';
   };
 }
 
@@ -944,7 +965,8 @@ async function renderMine() {
       </div>
       <div class="foot"><span class="spacer"></span>
         ${p.status === 'aperto'
-          ? `<button class="linkbtn" data-close-post="${p.id}">Risolto, togli dalla bacheca</button>`
+          ? `<a class="linkbtn quiet" href="#/modifica/${p.id}">Modifica</a>
+             <button class="linkbtn" data-close-post="${p.id}">Risolto, togli dalla bacheca</button>`
           : `<button class="linkbtn quiet" data-del="${p.id}">Elimina</button>`}
       </div>
     </article>`).join('');
@@ -1156,22 +1178,31 @@ window.addEventListener('appinstalled', () => {
 
 function renderInstallBox() {
   document.getElementById('installBox')?.remove();
-  if (isStandalone() || localStorage.getItem('vdb_install_hide')) return;
+  // se l'ha chiuso, lo ripropongo dopo 7 giorni
+  const hid = Number(localStorage.getItem('vdb_install_hide') || 0);
+  if (isStandalone() || (hid && Date.now() - hid < 7 * 864e5)) return;
+  const isAndroid = /android/i.test(navigator.userAgent);
+  const isSamsung = /SamsungBrowser/i.test(navigator.userAgent);
   let inner;
   if (installEvt) {
     inner = `<p>Metti Vicini di Banco sulla schermata del telefono, come un'app.</p>
       <button class="btn block" id="doInstall">Installa l'app</button>`;
   } else if (isIOS()) {
-    inner = `<p><b>Mettila sulla schermata Home:</b> tocca <b>Condividi</b>
+    inner = `<p><b>Installa l'app in 2 tocchi:</b> tocca <b>Condividi</b>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 12v8h14v-8"/></svg>
-      in basso, poi <b>Aggiungi alla schermata Home</b>.</p>`;
+      (in Safari è in basso, in Chrome in alto), poi scorri e scegli <b>Aggiungi alla schermata Home</b>.
+      Così ti arrivano anche le notifiche.</p>`;
+  } else if (isAndroid) {
+    inner = isSamsung
+      ? `<p><b>Installa l'app:</b> per le notifiche conviene aprire questo link con <b>Chrome</b>. In Chrome tocca il menu <b>⋮</b> in alto e scegli <b>Installa app</b> (o "Aggiungi a schermata Home").</p>`
+      : `<p><b>Installa l'app:</b> tocca il menu <b>⋮</b> in alto a destra e scegli <b>Installa app</b> (o "Aggiungi a schermata Home").</p>`;
   } else return;
   const box = document.createElement('div');
   box.id = 'installBox';
   box.className = 'install';
   box.innerHTML = `<button class="install-x" aria-label="Chiudi">×</button>${inner}`;
   document.body.appendChild(box);
-  box.querySelector('.install-x').onclick = () => { localStorage.setItem('vdb_install_hide', '1'); box.remove(); };
+  box.querySelector('.install-x').onclick = () => { localStorage.setItem('vdb_install_hide', String(Date.now())); box.remove(); };
   const b = box.querySelector('#doInstall');
   if (b) b.onclick = async () => {
     installEvt.prompt();
