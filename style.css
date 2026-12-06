@@ -18,6 +18,8 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
 
 html, body { margin: 0; min-height: 100%; }
 
@@ -101,6 +103,9 @@ h2 { margin: 0; font-family: var(--hand); font-size: 26px; line-height: 1.05; }
 }
 .park-list .grow { flex: 1; min-width: 0; }
 .park-list .time { font-size: 12px; font-weight: 700; color: var(--ink-soft); white-space: nowrap; }
+.park-list .grow .time { display: block; margin-top: 1px; }
+.park-list li { align-items: flex-start; }
+.park-list .avatar { margin-top: 1px; }
 
 /* Filtri */
 .chips { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -110,6 +115,10 @@ h2 { margin: 0; font-family: var(--hand); font-size: 26px; line-height: 1.05; }
   font-weight: 800; font-size: 13px;
 }
 .chip[aria-pressed="true"] { background: var(--ink); color: var(--white); }
+.chips.scroll { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; margin-right: -18px; padding: 2px 18px 2px 0; }
+.chips.scroll::-webkit-scrollbar { display: none; }
+.chips.scroll .chip { flex-shrink: 0; }
+body.typing .nav, body.typing .install { display: none; }
 
 /* Post-it */
 .postits { display: flex; flex-direction: column; gap: 14px; }
