@@ -35,7 +35,7 @@ function friendlyError(err) {
   if (/permission denied|row-level security|not authorized|JWT/i.test(m)) return 'Non hai il permesso per farlo. Se pensi sia un errore, esci e rientra.';
   if (/invalid.*email|email.*invalid/i.test(m)) return "Controlla l'email: sembra scritta male.";
   // I messaggi che arrivano dal nostro database sono già in italiano
-  if (/^(Account|Invito|Sei già|Codice|Devi|Hai già|Fai già|Non fai|Non puoi|Questa|Solo|Controlla)/.test(m)) return m;
+  if (/^(Account|Invito|Sei già|Codice|Devi|Hai già|Fai già|Non fai|Non puoi|Puoi|Questa|Solo|Controlla)/.test(m)) return m;
   return 'Qualcosa non ha funzionato. Riprova tra poco.';
 }
 
@@ -653,19 +653,24 @@ async function loadParkCard() {
     return;
   }
   const { data, error } = await sb.from('park_checkins')
-    .select('id, place, until, author_id, author:author_id(display_name, relation)')
+    .select('id, place, starts_at, until, author_id, author:author_id(display_name, relation)')
     .gt('until', new Date().toISOString())
-    .order('until', { ascending: true });
+    .order('starts_at', { ascending: true });
   if (!box) return;
   if (error) { box.insertAdjacentHTML('beforeend', `<p class="error">${esc(friendlyError(error))}</p>`); return; }
   const n = data.length;
+  const now = Date.now();
+  const later = (c) => c.starts_at && new Date(c.starts_at).getTime() > now;
+  const nNow = data.filter((c) => !later(c)).length;
+  const nLater = n - nNow;
+  const pill = [nNow ? `${nNow} ADESSO` : '', nLater ? `${nLater} PIÙ TARDI` : ''].filter(Boolean).join(' · ');
   box.innerHTML = `
     <div class="row"><h2 id="parco-t">Chi è al parco</h2>
-      <span class="pill ${n ? '' : 'grey'}">${n ? `${n} ADESSO` : 'NESSUNO'}</span></div>
+      <span class="pill ${n ? '' : 'grey'}">${n ? pill : 'NESSUNO'}</span></div>
     ${n ? `<ul class="park-list">${data.map((c) => `
       <li><span class="avatar" aria-hidden="true">${initial(c.author?.display_name)}</span>
         <span class="grow"><b>${esc(c.author?.display_name || 'Qualcuno')}</b>${relTag(c.author?.relation)} · ${esc(c.place)}</span>
-        <span class="time">fino alle ${hhmm(c.until)}</span></li>`).join('')}</ul>`
+        <span class="time">${later(c) ? `dalle ${hhmm(c.starts_at)} alle ${hhmm(c.until)}` : `fino alle ${hhmm(c.until)}`}</span></li>`).join('')}</ul>`
       : '<p class="muted" style="margin:8px 0 10px">Per ora non c\'è nessuno. Sii il primo!</p>'}
     <a class="btn block" href="#/parco">Sono al parco anch'io</a>`;
 }
@@ -875,26 +880,66 @@ async function renderNew(editId) {
 
 async function renderPark() {
   let psec = mySections()[0].id;
-  const in1h = new Date(Date.now() + 60 * 60000);
-  const defTime = `${String(in1h.getHours()).padStart(2, '0')}:${String(in1h.getMinutes()).padStart(2, '0')}`;
+  let pwhen = 'ora';
+  let pscope = 'classe';
+  const hm = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const defTime = hm(new Date(Date.now() + 60 * 60000));
+  const defStart = hm(new Date(Math.ceil((Date.now() + 30 * 60000) / (15 * 60000)) * 15 * 60000));
+  const pscopeNote = {
+    classe: mySections().length > 1 ? 'Lo vedono solo le famiglie della sezione scelta sopra.' : 'Lo vedono solo le famiglie della tua sezione.',
+    scuola: 'Lo vedono tutte le famiglie della tua scuola (tutte le sezioni del plesso).',
+  };
   app.innerHTML = `
   ${backHeader('Sono al parco')}
   <div class="stack" style="margin-top:10px">
     <div id="mine"></div>
     <form id="f" class="card stack">
-      <p class="muted" style="margin:0">Lo vedono solo le famiglie della tua scuola, e sparisce da solo all'ora che scegli.</p>
-      ${manySchools() ? sectionChips('psec', psec, 'Per quale scuola?') : ''}
+      <p class="muted" style="margin:0">Puoi avvisare che ci sei adesso o che ci andrai più tardi, solo per oggi. Sparisce da solo all'ora di fine.</p>
+      ${mySections().length > 1 ? sectionChips('psec', psec, 'Per quale sezione?') : ''}
       <div class="field"><label for="place">Dove sei?</label>
         <input class="input" id="place" list="places" required minlength="2" maxlength="60" placeholder="Es. Parco della Rotonda">
         <datalist id="places"></datalist></div>
+      <fieldset><legend class="legend">Quando?</legend>
+        <div class="seg" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+          <button type="button" data-pwhen="ora" aria-pressed="true">Sono già lì</button>
+          <button type="button" data-pwhen="dopo" aria-pressed="false">Ci vado più tardi</button></div>
+      </fieldset>
+      <div class="field" id="startF" hidden><label for="start">A che ora arrivi?</label>
+        <input class="input" id="start" type="time" value="${defStart}"></div>
       <div class="field"><label for="until">Fino a che ora?</label>
         <input class="input" id="until" type="time" required value="${defTime}"></div>
+      <fieldset><legend class="legend">Chi lo vede?</legend>
+        <div class="seg" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+          <button type="button" data-pscope="classe" aria-pressed="true">Solo la sezione</button>
+          <button type="button" data-pscope="scuola" aria-pressed="false">Tutta la scuola</button></div>
+        <p class="hint" id="pscopeNote" style="margin-top:6px">${esc(pscopeNote.classe)}</p>
+      </fieldset>
       <p class="error" id="err" hidden></p>
       <button class="btn block big">Avvisa gli altri</button>
     </form>
   </div>
   ${nav('#/parco')}`;
   bindChips('psec', (v) => { psec = v; });
+  app.querySelectorAll('[data-pwhen]').forEach((b) => b.onclick = () => {
+    pwhen = b.dataset.pwhen;
+    app.querySelectorAll('[data-pwhen]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    document.getElementById('startF').hidden = pwhen !== 'dopo';
+    if (pwhen === 'dopo') {
+      const [sh, sm] = document.getElementById('start').value.split(':').map(Number);
+      const u = new Date(); u.setHours(sh + 1, sm, 0, 0);
+      if (u.getDate() === new Date().getDate()) document.getElementById('until').value = hm(u);
+    }
+  });
+  document.getElementById('start').onchange = () => {
+    const [sh, sm] = document.getElementById('start').value.split(':').map(Number);
+    const u = new Date(); u.setHours(sh + 1, sm, 0, 0);
+    if (u.getDate() === new Date().getDate()) document.getElementById('until').value = hm(u);
+  };
+  app.querySelectorAll('[data-pscope]').forEach((b) => b.onclick = () => {
+    pscope = b.dataset.pscope;
+    app.querySelectorAll('[data-pscope]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    document.getElementById('pscopeNote').textContent = pscopeNote[pscope];
+  });
 
   // Luoghi già usati, per suggerirli
   const { data: recent } = await sb.from('park_checkins').select('place').order('created_at', { ascending: false }).limit(30);
@@ -902,13 +947,13 @@ async function renderPark() {
   if (dl && recent) dl.innerHTML = [...new Set(recent.map((r) => r.place))].map((p) => `<option value="${esc(p)}">`).join('');
 
   // Il mio "sono al parco" ancora attivo
-  const { data: mine } = await sb.from('park_checkins').select('id, place, until')
+  const { data: mine } = await sb.from('park_checkins').select('id, place, starts_at, until, scope')
     .eq('author_id', me.id).gt('until', new Date().toISOString());
   const box = document.getElementById('mine');
   if (box && mine?.length) {
     box.innerHTML = mine.map((c) => `<div class="card row">
-      <span>Sei a <b>${esc(c.place)}</b> fino alle ${hhmm(c.until)}</span>
-      <button class="btn small ghost" data-leave="${c.id}">Me ne vado</button></div>`).join('');
+      <span>${new Date(c.starts_at) > new Date() ? `Sarai a <b>${esc(c.place)}</b> dalle ${hhmm(c.starts_at)} alle ${hhmm(c.until)}` : `Sei a <b>${esc(c.place)}</b> fino alle ${hhmm(c.until)}`}<br><span class="muted" style="font-size:12px">Lo vede: ${c.scope === 'classe' ? 'la sezione' : 'tutta la scuola'}</span></span>
+      <button class="btn small ghost" data-leave="${c.id}">${new Date(c.starts_at) > new Date() ? 'Annulla' : 'Me ne vado'}</button></div>`).join('');
     box.querySelectorAll('[data-leave]').forEach((b) => b.onclick = async () => {
       const { error } = await sb.from('park_checkins').delete().eq('id', b.dataset.leave);
       if (error) return toast(friendlyError(error));
@@ -920,16 +965,28 @@ async function renderPark() {
   f.onsubmit = async (e) => {
     e.preventDefault();
     const err = document.getElementById('err');
-    const [h, m] = document.getElementById('until').value.split(':').map(Number);
-    const until = new Date(); until.setHours(h, m, 0, 0);
-    if (until <= new Date()) { err.textContent = 'Scegli un orario più tardi di adesso.'; err.hidden = false; return; }
-    const btn = f.querySelector('.btn'); btn.disabled = true;
+    const toDate = (id) => {
+      const v = document.getElementById(id).value;
+      if (!v) return null;
+      const [h, m] = v.split(':').map(Number);
+      const d = new Date(); d.setHours(h, m, 0, 0); return d;
+    };
+    const until = toDate('until');
+    let start = new Date();
+    if (pwhen === 'dopo') {
+      start = toDate('start');
+      if (!start || start <= new Date()) { err.textContent = "Scegli un orario di arrivo più tardi di adesso (solo per oggi)."; err.hidden = false; return; }
+    }
+    if (!until || until <= new Date()) { err.textContent = 'Scegli un orario di fine più tardi di adesso.'; err.hidden = false; return; }
+    if (until <= start) { err.textContent = "L'ora di fine deve essere dopo l'ora di arrivo."; err.hidden = false; return; }
+    const btn = f.querySelector('.btn.big'); btn.disabled = true;
     const { error } = await sb.from('park_checkins').insert({
       place: document.getElementById('place').value.trim(), until: until.toISOString(), class_id: psec,
+      starts_at: start.toISOString(), scope: pscope,
     });
     btn.disabled = false;
     if (error) { err.textContent = friendlyError(error); err.hidden = false; return; }
-    toast('Fatto! Le altre famiglie ti vedono al parco.');
+    toast(pwhen === 'dopo' ? `Fatto! Le altre famiglie sanno che arrivi alle ${hm(start)}.` : 'Fatto! Le altre famiglie ti vedono al parco.');
     location.hash = '#/bacheca';
   };
 }
