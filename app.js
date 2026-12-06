@@ -164,6 +164,12 @@ window.addEventListener('hashchange', () => {
   route();
 });
 // Si aggiorna da sola: quando riapri l'app e ogni 30 secondi per "Chi è al parco"
+// Errori imprevisti dell'app: li annoto nel diario tecnico (al massimo 5 per volta) per il resoconto settimanale
+let errLogged = 0;
+const logErr = (m) => { if (errLogged++ < 5) pushLog(`ERRORE APP (${location.hash || '#/'}): ${m}`); };
+window.addEventListener('error', (e) => logErr(e.message || 'errore'));
+window.addEventListener('unhandledrejection', (e) => logErr((e.reason && e.reason.message) || String(e.reason)));
+
 // Mentre si scrive, la barra in basso si nasconde: su Android salirebbe sopra la tastiera coprendo il campo
 const isTyping = (el) => el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'submit'].includes(el.type)));
 document.addEventListener('focusin', (e) => { if (isTyping(e.target)) document.body.classList.add('typing'); });
@@ -368,6 +374,34 @@ async function renderJoin() {
 const APERTURA_CLASSI = false;
 
 const COPYRIGHT = `<p class="muted" style="text-align:center;font-size:12px;margin:18px 0 4px">© 2026 Lisa Mennillo · Vicini di Banco · Tutti i diritti riservati</p>`;
+
+// Problemi dell'app segnalati dalle famiglie (solo amministratrice)
+async function loadProblems() {
+  const box = document.getElementById('probList');
+  if (!box) return;
+  const { data, error } = await sb.from('app_problems')
+    .select('id, message, page, ua, created_at, author:profile_id(display_name)')
+    .eq('status', 'aperto').order('created_at', { ascending: false }).limit(30);
+  if (error) { box.innerHTML = `<p class="error">${esc(friendlyError(error))}</p>`; return; }
+  if (!data.length) { box.innerHTML = '<p class="muted" style="margin:0">Nessun problema aperto. 👍</p>'; return; }
+  const dev = (ua) => /iPhone|iPad/.test(ua || '') ? 'iPhone' : /SamsungBrowser/.test(ua || '') ? 'Samsung Internet' : /Android/.test(ua || '') ? 'Android' : 'computer';
+  box.innerHTML = `<ul class="park-list" style="margin:0">${data.map((p) => `
+    <li style="flex-wrap:wrap">
+      <span class="avatar" aria-hidden="true">${initial(p.author?.display_name)}</span>
+      <span class="grow"><b>${esc(p.author?.display_name || 'Qualcuno')}</b> · ${timeAgo(p.created_at)}
+        <span class="muted" style="display:block;font-size:12px">${esc(dev(p.ua))} · ${esc(p.page || '')}</span>
+        <span style="display:block;margin-top:4px;overflow-wrap:anywhere">${esc(p.message)}</span></span>
+      <span style="flex-basis:100%;display:flex;justify-content:flex-end;margin-top:6px">
+        <button class="btn small ghost" data-solved="${p.id}">Risolto</button></span>
+    </li>`).join('')}</ul>`;
+  box.querySelectorAll('[data-solved]').forEach((b) => b.onclick = async () => {
+    b.disabled = true;
+    const { error: e } = await sb.from('app_problems').update({ status: 'risolto' }).eq('id', b.dataset.solved);
+    if (e) { b.disabled = false; return toast(friendlyError(e)); }
+    toast('Segnato come risolto.');
+    loadProblems();
+  });
+}
 
 // Casi gravi (solo amministratrice): account sospesi da riattivare o lasciare sospesi
 async function loadSuspended() {
@@ -579,6 +613,7 @@ async function renderBoard() {
   </header>
   <div class="stack" style="margin-top:8px">
     <div id="arrivals"></div>
+    <div id="pushHint"></div>
     <section class="card" aria-labelledby="parco-t" id="park">
       <div class="row"><h2 id="parco-t">Chi è al parco</h2><span class="pill grey">…</span></div>
     </section>
@@ -600,6 +635,38 @@ async function renderBoard() {
   loadParkCard();
   loadFeed();
   loadArrivals();
+  loadPushHint();
+}
+
+// Promemoria in bacheca per chi non ha ancora le notifiche su questo telefono (si può chiudere per 7 giorni)
+async function loadPushHint() {
+  const box = document.getElementById('pushHint');
+  if (!box) return;
+  try {
+    const sup = pushSupport();
+    if (sup !== 'ok') return; // iPhone non installato: ci pensa il riquadro "Installa l'app"
+    const closed = Number(localStorage.getItem('vdb-push-hint') || 0);
+    if (Date.now() - closed < 7 * 864e5) return;
+    if (Notification.permission === 'granted') {
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = reg && await reg.pushManager.getSubscription();
+      if (sub) return;
+    }
+  } catch { return; }
+  box.innerHTML = `<section class="card stack" style="background:#FFF6CC">
+    <div class="row"><h2 style="font-size:22px">Attiva le notifiche</h2>
+      <button class="linkbtn" id="phClose" aria-label="Chiudi il promemoria">Non ora</button></div>
+    <p class="muted" style="margin:0">Così sai subito quando qualcuno risponde ai tuoi annunci, senza dover aprire l'app.</p>
+    <button class="btn block" id="phGo">Attivale ora</button>
+  </section>`;
+  document.getElementById('phClose').onclick = () => {
+    try { localStorage.setItem('vdb-push-hint', String(Date.now())); } catch { /* niente */ }
+    box.innerHTML = '';
+  };
+  document.getElementById('phGo').onclick = () => {
+    try { sessionStorage.setItem('vdb-goto-push', '1'); } catch { /* niente */ }
+    location.hash = '#/profilo';
+  };
 }
 
 // Nuovi arrivati nelle mie sezioni: ognuno può dire "Conosco" o "Non so chi è".
@@ -1073,6 +1140,8 @@ function renderProfile() {
       <h2 style="margin-top:8px">Casi da controllare</h2>
       <p class="muted" style="margin:0">Account sospesi dalle famiglie ("Non so chi è") o dopo 3 segnalazioni. Se è un errore, riattivali.</p>
       <div id="suspList"><p class="muted" style="margin:0">Controllo…</p></div>
+      <h2 style="margin-top:8px">Problemi segnalati</h2>
+      <div id="probList"><p class="muted" style="margin:0">Controllo…</p></div>
     </section>` : ''}
     <section class="card stack">
       <h2>Link per il gruppo della classe</h2>
@@ -1100,6 +1169,14 @@ function renderProfile() {
         <button class="btn small">Salva</button>
       </form>
     </section>
+    <section class="card stack">
+      <h2>Segnala un problema</h2>
+      <p class="muted" style="margin:0">Qualcosa non funziona o si vede male? Scrivilo qui: arriva subito all'amministratrice. Non serve per segnalare persone o annunci: per quelli c'è "Segnala" sull'annuncio.</p>
+      <form id="probF" class="stack">
+        <textarea class="textarea" id="probMsg" required minlength="3" maxlength="1000" placeholder="Es. quando premo Invia non succede niente…" aria-label="Descrivi il problema"></textarea>
+        <button class="btn block">Invia la segnalazione</button>
+      </form>
+    </section>
     <button class="btn ghost" id="out">Esci dall'app</button>
     <section class="card stack">
       <h2>I tuoi dati</h2>
@@ -1111,6 +1188,21 @@ function renderProfile() {
   ${nav('#/profilo')}`;
 
   document.getElementById('out').onclick = () => sb.auth.signOut();
+  const probF = document.getElementById('probF');
+  probF.onsubmit = async (e) => {
+    e.preventDefault();
+    const msg = document.getElementById('probMsg').value.trim();
+    if (msg.length < 3) return;
+    const btn = probF.querySelector('.btn'); btn.disabled = true;
+    const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+    const { error } = await sb.from('app_problems').insert({
+      message: msg, page: (standalone ? 'app' : 'browser') + ' · ' + (location.hash || '#/'), ua: navigator.userAgent.slice(0, 400),
+    });
+    btn.disabled = false;
+    if (error) return toast(friendlyError(error));
+    document.getElementById('probMsg').value = '';
+    toast('Grazie! Segnalazione inviata.');
+  };
   const del = document.getElementById('delAcc');
   if (del) del.onclick = async () => {
     if (del.dataset.sure !== '1') { del.dataset.sure = '1'; del.textContent = 'Sicura? Tocca di nuovo: non si torna indietro'; return; }
@@ -1144,6 +1236,13 @@ function renderProfile() {
   };
 
   setupPushCard();
+  try {
+    if (sessionStorage.getItem('vdb-goto-push')) {
+      sessionStorage.removeItem('vdb-goto-push');
+      const pb = document.getElementById('pushBtn');
+      if (pb) setTimeout(() => pb.closest('section').scrollIntoView({ behavior: 'smooth', block: 'center' }), 150);
+    }
+  } catch { /* niente */ }
 
   const shareBox = (outId, link, text) => {
     document.getElementById(outId).innerHTML = `
@@ -1196,7 +1295,7 @@ function renderProfile() {
     ginv.onclick = async () => { ginv.disabled = true; await showGroup(false); ginv.disabled = false; };
   }
 
-  if (me.role === 'admin') { loadSuspended(); loadPending(); }
+  if (me.role === 'admin') { loadSuspended(); loadPending(); loadProblems(); }
 
   document.getElementById('inv').onclick = async (ev) => {
     ev.target.disabled = true;
