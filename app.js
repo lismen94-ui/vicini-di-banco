@@ -164,6 +164,12 @@ window.addEventListener('hashchange', () => {
   route();
 });
 // Si aggiorna da sola: quando riapri l'app e ogni 30 secondi per "Chi è al parco"
+// Mentre si scrive, la barra in basso si nasconde: su Android salirebbe sopra la tastiera coprendo il campo
+const isTyping = (el) => el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'submit'].includes(el.type)));
+document.addEventListener('focusin', (e) => { if (isTyping(e.target)) document.body.classList.add('typing'); });
+document.addEventListener('focusout', () => setTimeout(() => { if (!isTyping(document.activeElement)) document.body.classList.remove('typing'); }, 50));
+window.addEventListener('hashchange', () => document.body.classList.remove('typing'));
+
 document.addEventListener('visibilitychange', () => {
   // solo sulla bacheca: nelle altre pagine non cancelliamo quello che stai scrivendo
   if (document.visibilityState === 'visible' && me && me.status === 'active' && document.getElementById('park')) renderBoard();
@@ -577,7 +583,7 @@ async function renderBoard() {
       <div class="row"><h2 id="parco-t">Chi è al parco</h2><span class="pill grey">…</span></div>
     </section>
     <div class="row"><h2>Bacheca</h2><span class="muted">Classe · Scuola · Città</span></div>
-    <div class="chips" role="group" aria-label="Filtra annunci">
+    <div class="chips scroll" role="group" aria-label="Filtra annunci">
       ${['tutto', 'cerco', 'presto', 'regalo', 'vendo'].map((k) =>
         `<button class="chip" data-f="${k}" aria-pressed="${feedFilter === k}">${
           ({ tutto: 'Tutto', cerco: 'Cerco', presto: 'Prestiti', regalo: 'Regali', vendo: 'Vendo' })[k]}</button>`).join('')}
@@ -669,8 +675,8 @@ async function loadParkCard() {
       <span class="pill ${n ? '' : 'grey'}">${n ? pill : 'NESSUNO'}</span></div>
     ${n ? `<ul class="park-list">${data.map((c) => `
       <li><span class="avatar" aria-hidden="true">${initial(c.author?.display_name)}</span>
-        <span class="grow"><b>${esc(c.author?.display_name || 'Qualcuno')}</b>${relTag(c.author?.relation)} · ${esc(c.place)}</span>
-        <span class="time">${later(c) ? `dalle ${hhmm(c.starts_at)} alle ${hhmm(c.until)}` : `fino alle ${hhmm(c.until)}`}</span></li>`).join('')}</ul>`
+        <span class="grow"><b>${esc(c.author?.display_name || 'Qualcuno')}</b>${relTag(c.author?.relation)} · ${esc(c.place)}
+          <span class="time">${later(c) ? `dalle ${hhmm(c.starts_at)} alle ${hhmm(c.until)}` : `fino alle ${hhmm(c.until)}`}</span></span></li>`).join('')}</ul>`
       : '<p class="muted" style="margin:8px 0 10px">Per ora non c\'è nessuno. Sii il primo!</p>'}
     <a class="btn block" href="#/parco">Sono al parco anch'io</a>`;
 }
