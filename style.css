@@ -119,6 +119,12 @@ h2 { margin: 0; font-family: var(--hand); font-size: 26px; line-height: 1.05; }
 .chips.scroll::-webkit-scrollbar { display: none; }
 .chips.scroll .chip { flex-shrink: 0; }
 body.typing .nav, body.typing .install { display: none; }
+#park > .row { flex-wrap: wrap; row-gap: 4px; }
+@media (max-width: 359px) {
+  h1 { font-size: 34px; }
+  h2 { font-size: 23px; }
+  .app { padding-left: 40px; padding-right: 14px; }
+}
 
 /* Post-it */
 .postits { display: flex; flex-direction: column; gap: 14px; }
