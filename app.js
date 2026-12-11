@@ -35,7 +35,7 @@ function friendlyError(err) {
   if (/permission denied|row-level security|not authorized|JWT/i.test(m)) return 'Non hai il permesso per farlo. Se pensi sia un errore, esci e rientra.';
   if (/invalid.*email|email.*invalid/i.test(m)) return "Controlla l'email: sembra scritta male.";
   // I messaggi che arrivano dal nostro database sono già in italiano
-  if (/^(Account|Invito|Sei già|Codice|Devi|Hai già|Fai già|Non fai|Non puoi|Puoi|Questa|Solo|Controlla)/.test(m)) return m;
+  if (/^(Account|Invito|Sei già|Codice|Devi|Hai già|Fai già|Non fai|Non puoi|Puoi|Questa|Solo|Controlla|Foto non valida)/.test(m)) return m;
   return 'Qualcosa non ha funzionato. Riprova tra poco.';
 }
 
@@ -403,6 +403,38 @@ async function loadProblems() {
   });
 }
 
+// Foto nascoste dalle segnalazioni (solo amministratrice): rimostrarle o cancellarle
+async function loadHiddenPhotos() {
+  const box = document.getElementById('hidPh');
+  if (!box) return;
+  const { data, error } = await sb.from('posts')
+    .select('id, title, photos, author_id, author:author_id(display_name)')
+    .eq('photos_hidden', true).order('created_at', { ascending: false }).limit(20);
+  if (error) { box.innerHTML = `<p class="error">${esc(friendlyError(error))}</p>`; return; }
+  const list = (data || []).filter((p) => p.photos?.length);
+  if (!list.length) { box.innerHTML = '<p class="muted" style="margin:0">Nessuna foto nascosta.</p>'; return; }
+  box.innerHTML = list.map((p) => `<div class="stack" style="gap:6px;margin-bottom:12px">
+    <span><b>${esc(p.author?.display_name || 'Qualcuno')}</b> · «${esc(p.title)}»</span>
+    <div class="ph">${p.photos.map((path) => `<button type="button" class="ph-btn" data-photo="${esc(path)}" aria-label="Ingrandisci"><img alt="Foto segnalata" data-path="${esc(path)}"></button>`).join('')}</div>
+    <div class="row" style="justify-content:flex-end">
+      <button class="btn small ghost" data-phshow="${p.id}">Va bene, rimostrala</button>
+      <button class="btn small" data-phdel="${p.id}">Cancella le foto</button></div></div>`).join('');
+  bindPhotos(box);
+  box.querySelectorAll('[data-phshow]').forEach((b) => b.onclick = async () => {
+    b.disabled = true;
+    const { error: e } = await sb.from('posts').update({ photos_hidden: false }).eq('id', b.dataset.phshow);
+    if (e) { b.disabled = false; return toast(friendlyError(e)); }
+    toast('Foto di nuovo visibile.'); loadHiddenPhotos();
+  });
+  box.querySelectorAll('[data-phdel]').forEach((b) => b.onclick = async () => {
+    if (!confirm('Cancello le foto di questo annuncio? Non si possono recuperare.')) return;
+    b.disabled = true;
+    const { error: e } = await sb.from('posts').update({ photos: [], photos_hidden: false }).eq('id', b.dataset.phdel);
+    if (e) { b.disabled = false; return toast(friendlyError(e)); }
+    toast('Foto cancellate.'); loadHiddenPhotos();
+  });
+}
+
 // Casi gravi (solo amministratrice): account sospesi da riattivare o lasciare sospesi
 async function loadSuspended() {
   const box = document.getElementById('suspList');
@@ -751,7 +783,7 @@ async function loadParkCard() {
 async function loadFeed() {
   const feed = document.getElementById('feed');
   let q = sb.from('posts')
-    .select('id, kind, title, details, price, needed_by, scope, created_at, author_id, author:author_id(display_name, relation)')
+    .select('id, kind, title, details, price, needed_by, scope, created_at, author_id, photos, photos_hidden, author:author_id(display_name, relation)')
     .eq('status', 'aperto')
     .gt('created_at', new Date(Date.now() - 30 * 864e5).toISOString())
     .order('created_at', { ascending: false })
@@ -767,6 +799,8 @@ async function loadFeed() {
   feed.innerHTML = data.map(postitHTML).join('');
   feed.querySelectorAll('[data-reply]').forEach((b) => b.onclick = () => openReply(data.find((p) => p.id === b.dataset.reply)));
   feed.querySelectorAll('[data-report]').forEach((b) => b.onclick = () => openReport(data.find((p) => p.id === b.dataset.report)));
+  feed.querySelectorAll('[data-photoflag]').forEach((b) => b.onclick = () => openPhotoReport(data.find((p) => p.id === b.dataset.photoflag)));
+  bindPhotos(feed);
 }
 
 function postitHTML(p) {
@@ -777,6 +811,7 @@ function postitHTML(p) {
       <span class="meta">${SCOPE[p.scope]} · ${timeAgo(p.created_at)}</span></div>
     <p class="title">${esc(p.title)}${p.kind === 'vendo' && p.price != null ? ` <span class="price">${p.price ? p.price + ' €' : 'offerta libera'}</span>` : ''}</p>
     ${p.details ? `<p class="details">${esc(p.details)}</p>` : ''}
+    ${photoStrip(p)}
     ${p.kind === 'vendo' ? `<p class="fine">${VENDO_NOTE}</p>` : ''}
     <div class="foot">
       <span>${esc(p.author?.display_name || 'Qualcuno')}${relTag(p.author?.relation)} · ${p.kind === 'cerco' ? 'serve' : 'disponibile'} ${WHEN[p.needed_by].toLowerCase()}</span>
@@ -785,6 +820,7 @@ function postitHTML(p) {
         <button class="linkbtn" data-reply="${p.id}">${p.kind === 'cerco' ? 'Ce l\'ho io' : p.kind === 'regalo' ? 'Lo prendo io' : p.kind === 'vendo' ? 'Mi interessa' : 'Chiedi'}</button>
         <button class="linkbtn quiet" data-report="${p.id}">Segnala</button>`}
     </div>
+    ${!mine && p.photos?.length && !p.photos_hidden ? `<div class="foot" style="margin-top:2px"><span class="spacer"></span><button class="linkbtn quiet" data-photoflag="${p.id}">Segnala la foto</button></div>` : ''}
   </article>`;
 }
 
@@ -845,6 +881,93 @@ function openReport(p) {
 // Nuovo annuncio
 // ---------------------------------------------------------------------
 
+// ---------------------------------------------------------------------
+// Foto degli annunci: rimpicciolite sul telefono, salvate in uno spazio privato,
+// visibili solo a chi può vedere l'annuncio (link temporanei di 1 ora)
+// ---------------------------------------------------------------------
+const PHOTO_BUCKET = 'foto-annunci';
+const PHOTO_MAX = 2;
+const PHOTO_RULE = 'Fotografa solo l\'oggetto: mai bambini o altre persone, né targhe o indirizzi.';
+
+async function compressPhoto(file) {
+  const MAX = 1280;
+  let src;
+  try { src = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch {
+    src = await new Promise((res, rej) => {
+      const i = new Image();
+      i.onload = () => res(i);
+      i.onerror = () => rej(new Error('Non riesco a leggere questa foto: prova a scattarne una nuova.'));
+      i.src = URL.createObjectURL(file);
+    });
+  }
+  const w0 = src.width; const h0 = src.height;
+  const k = Math.min(1, MAX / Math.max(w0, h0));
+  const c = document.createElement('canvas');
+  c.width = Math.round(w0 * k); c.height = Math.round(h0 * k);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(src, 0, 0, c.width, c.height);
+  for (const q of [0.72, 0.6, 0.5, 0.4]) {
+    const b = await new Promise((res) => c.toBlob(res, 'image/jpeg', q));
+    if (b && b.size <= 550 * 1024) return b;
+  }
+  throw new Error('La foto è troppo pesante: prova a scattarne una nuova.');
+}
+
+const photoUrlCache = new Map(); // percorso → { url, scade }
+async function photoUrls(paths) {
+  const now = Date.now();
+  const need = [...new Set(paths)].filter((p) => !(photoUrlCache.get(p)?.exp > now + 60000));
+  if (need.length) {
+    const { data } = await sb.storage.from(PHOTO_BUCKET).createSignedUrls(need, 3600);
+    (data || []).forEach((d) => { if (d.signedUrl) photoUrlCache.set(d.path, { url: d.signedUrl, exp: now + 3600 * 1000 }); });
+  }
+  return (p) => photoUrlCache.get(p)?.url;
+}
+// Riempie le <img data-path> dentro un contenitore
+async function fillPhotos(box) {
+  const imgs = [...box.querySelectorAll('img[data-path]')];
+  if (!imgs.length) return;
+  const get = await photoUrls(imgs.map((i) => i.dataset.path));
+  imgs.forEach((i) => { const u = get(i.dataset.path); if (u) i.src = u; else i.closest('.ph-btn')?.classList.add('ph-missing'); });
+}
+function photoStrip(p) {
+  if (!p.photos?.length) return '';
+  if (p.photos_hidden) {
+    return p.author_id === me.id || me.role === 'admin'
+      ? '<p class="hint warn" style="margin:6px 0 0">Foto nascosta dopo le segnalazioni di altre famiglie: la controlla l\'amministratrice.</p>' : '';
+  }
+  return `<div class="ph">${p.photos.map((path) =>
+    `<button type="button" class="ph-btn" data-photo="${esc(path)}" aria-label="Ingrandisci la foto"><img alt="Foto dell'annuncio" data-path="${esc(path)}"></button>`).join('')}</div>`;
+}
+function openPhoto(path) {
+  const u = photoUrlCache.get(path)?.url;
+  if (!u) return;
+  dialog.innerHTML = `<div class="stack">
+    <img src="${esc(u)}" alt="Foto dell'annuncio" class="ph-big">
+    <button type="button" class="btn ghost block" data-close>Chiudi</button></div>`;
+  dialog.showModal();
+  dialog.querySelector('[data-close]').onclick = () => dialog.close();
+}
+function bindPhotos(box) {
+  box.querySelectorAll('[data-photo]').forEach((b) => b.onclick = () => openPhoto(b.dataset.photo));
+  fillPhotos(box);
+}
+function openPhotoReport(p) {
+  if (!p) return;
+  openDialog(`<form class="stack">
+    <h2>Segnala la foto</h2>
+    <p class="muted" style="margin:0">Usalo se nella foto ci sono bambini o persone, o se non va bene per l'app. Con 2 segnalazioni la foto si nasconde subito e la controlla l'amministratrice. Chi l'ha pubblicata non sa chi l'ha segnalata.</p>
+    <p class="error" hidden></p>
+    <div class="row"><button type="button" class="btn ghost" data-close>Annulla</button><button class="btn">Segnala la foto</button></div>
+  </form>`, async () => {
+    const { error } = await sb.from('photo_flags').insert({ post_id: p.id });
+    if (error && error.code === '23505') { toast('Avevi già segnalato questa foto. Grazie.'); return null; }
+    if (!error) toast('Foto segnalata. Grazie.');
+    return error;
+  });
+}
+
 const VENDO_NOTE = "Accordi e pagamento sono tra di voi: l'app non gestisce soldi.";
 const SEGGIOLINO_NOTE = "Seggiolino auto: indica l'omologazione (R44 o R129/i-Size) e se ha mai fatto un incidente.";
 const isSeggiolino = (t) => /seggiolin|ovetto|alzatin|rialzo|i-?size|isofix/i.test(t || '');
@@ -854,7 +977,7 @@ async function renderNew(editId) {
   // Modifica di un annuncio già pubblicato: carico i dati (la sezione non si cambia)
   let old = null;
   if (editId) {
-    const { data } = await sb.from('posts').select('id, kind, title, details, price, needed_by, scope, author_id')
+    const { data } = await sb.from('posts').select('id, kind, title, details, price, needed_by, scope, author_id, photos, photos_hidden')
       .eq('id', editId).maybeSingle();
     if (!data || data.author_id !== me.id) { toast('Annuncio non trovato.'); location.hash = '#/miei'; return; }
     old = data;
@@ -881,6 +1004,11 @@ async function renderNew(editId) {
       <p class="hint" style="margin-top:6px">${VENDO_NOTE}</p></div>
     <div class="field"><label for="details">Dettagli <span class="opt">(facoltativo)</span></label>
       <textarea class="textarea" id="details" maxlength="500" placeholder="Taglia, condizioni, dove si ritira…"></textarea></div>
+    <div class="field" id="photoF"><span class="legend">Foto <span class="opt">(facoltative, massimo ${PHOTO_MAX})</span></span>
+      <p class="hint warn" style="margin:2px 0 6px">${PHOTO_RULE}</p>
+      <div class="ph ph-edit" id="phList"></div>
+      <label class="btn ghost block" id="phAdd" for="phInput">Aggiungi una foto</label>
+      <input type="file" accept="image/*" id="phInput" class="sr-file"></div>
     <fieldset><legend class="legend" id="whenL">Quando ti serve?</legend>
       <div class="chips">${Object.entries(WHEN).map(([k, v]) =>
         `<button type="button" class="chip" data-when="${k}" aria-pressed="${k === st.when}">${v}</button>`).join('')}</div>
@@ -904,6 +1032,36 @@ async function renderNew(editId) {
     document.getElementById('priceF').hidden = st.kind !== 'vendo';
     document.getElementById('scopeNote').textContent = scopeNote[st.scope];
   }
+
+  // Foto: quelle già pubblicate (path) e quelle nuove (blob), massimo 2
+  const photos = (old?.photos || []).map((path) => ({ path }));
+  const drawPhotos = async () => {
+    const list = document.getElementById('phList');
+    list.innerHTML = photos.map((ph, i) => `<span class="ph-btn ph-item">
+      <img alt="Foto ${i + 1}" ${ph.path ? `data-path="${esc(ph.path)}"` : `src="${ph.local}"`}>
+      <button type="button" class="ph-x" data-rm="${i}" aria-label="Togli la foto ${i + 1}">×</button></span>`).join('');
+    document.getElementById('phAdd').hidden = photos.length >= PHOTO_MAX;
+    list.querySelectorAll('[data-rm]').forEach((b) => b.onclick = () => {
+      const [gone] = photos.splice(Number(b.dataset.rm), 1);
+      if (gone?.local) URL.revokeObjectURL(gone.local);
+      drawPhotos();
+    });
+    fillPhotos(list);
+  };
+  document.getElementById('phInput').onchange = async (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    ev.target.value = '';
+    if (!file || photos.length >= PHOTO_MAX) return;
+    const add = document.getElementById('phAdd');
+    add.textContent = 'Preparo la foto…';
+    try {
+      const blob = await compressPhoto(file);
+      photos.push({ blob, local: URL.createObjectURL(blob) });
+    } catch (e2) { toast(e2.message || 'Non riesco a usare questa foto.'); }
+    add.textContent = 'Aggiungi una foto';
+    drawPhotos();
+  };
+  drawPhotos();
 
   const pick = (attr, key) => app.querySelectorAll(`[data-${attr}]`).forEach((b) => b.onclick = () => {
     st[key] = b.dataset[attr];
@@ -937,11 +1095,35 @@ async function renderNew(editId) {
       kind: st.kind, title: document.getElementById('title').value.trim(),
       details: details || null, needed_by: st.when, scope: st.scope, price,
     };
+    const errBox = document.getElementById('err');
+    // Carico prima le foto nuove, poi salvo l'annuncio
+    const uploaded = [];
+    const fresh = photos.filter((ph) => ph.blob);
+    for (let i = 0; i < fresh.length; i++) {
+      btn.textContent = `Carico la foto ${i + 1} di ${fresh.length}…`;
+      const path = `${me.id}/${crypto.randomUUID()}.jpg`;
+      const { error: upErr } = await sb.storage.from(PHOTO_BUCKET).upload(path, fresh[i].blob, { contentType: 'image/jpeg', upsert: false });
+      if (upErr) {
+        if (uploaded.length) sb.storage.from(PHOTO_BUCKET).remove(uploaded);
+        btn.disabled = false; btn.textContent = old ? 'Salva le modifiche' : 'Attacca in bacheca';
+        errBox.textContent = 'Non è stato possibile caricare la foto: controlla la connessione e riprova.'; errBox.hidden = false;
+        pushLog(`ERRORE foto upload: ${upErr.message}`);
+        return;
+      }
+      fresh[i].path = path; uploaded.push(path);
+    }
+    btn.textContent = old ? 'Salva le modifiche' : 'Attacca in bacheca';
+    fields.photos = photos.map((ph) => ph.path).filter(Boolean);
     const { error } = old
       ? await sb.from('posts').update(fields).eq('id', old.id)
       : await sb.from('posts').insert({ ...fields, class_id: st.sec });
     btn.disabled = false;
-    if (error) { const err = document.getElementById('err'); err.textContent = friendlyError(error); err.hidden = false; return; }
+    if (error) {
+      if (uploaded.length) sb.storage.from(PHOTO_BUCKET).remove(uploaded);
+      photos.forEach((ph) => { if (ph.blob) delete ph.path; });
+      errBox.textContent = friendlyError(error); errBox.hidden = false; return;
+    }
+    photos.forEach((ph) => { if (ph.local) URL.revokeObjectURL(ph.local); });
     toast(old ? 'Annuncio aggiornato!' : 'Annuncio attaccato in bacheca!');
     location.hash = old ? '#/miei' : '#/bacheca';
   };
@@ -1140,6 +1322,8 @@ function renderProfile() {
       <h2 style="margin-top:8px">Casi da controllare</h2>
       <p class="muted" style="margin:0">Account sospesi dalle famiglie ("Non so chi è") o dopo 3 segnalazioni. Se è un errore, riattivali.</p>
       <div id="suspList"><p class="muted" style="margin:0">Controllo…</p></div>
+      <h2 style="margin-top:8px">Foto nascoste</h2>
+      <div id="hidPh"><p class="muted" style="margin:0">Controllo…</p></div>
       <h2 style="margin-top:8px">Problemi segnalati</h2>
       <div id="probList"><p class="muted" style="margin:0">Controllo…</p></div>
     </section>` : ''}
@@ -1295,7 +1479,7 @@ function renderProfile() {
     ginv.onclick = async () => { ginv.disabled = true; await showGroup(false); ginv.disabled = false; };
   }
 
-  if (me.role === 'admin') { loadSuspended(); loadPending(); loadProblems(); }
+  if (me.role === 'admin') { loadSuspended(); loadPending(); loadProblems(); loadHiddenPhotos(); }
 
   document.getElementById('inv').onclick = async (ev) => {
     ev.target.disabled = true;
