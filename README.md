@@ -2,7 +2,7 @@
 
 Web app (installabile sul telefono) per le famiglie della stessa scuola:
 
-- **Chi è al parco** — "sono al parco della Rotonda fino alle 18", visibile solo nella propria scuola, sparisce da solo.
+- **Chi è al parco** — "sono al parco dei Pini fino alle 18", visibile solo nella propria scuola, sparisce da solo.
 - **Bacheca** — prestiti, richieste e regali (seggiolini, lettini, grembiuli, libri), visibili alla classe, alla scuola o a tutta la città.
 - **Iscrizione su invito** — codice della classe + link di invito di un genitore già iscritto.
 - **Segnalazioni** — dopo 3 segnalazioni da persone diverse l'account viene sospeso in attesa di controllo.

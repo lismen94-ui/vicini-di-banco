@@ -367,7 +367,7 @@ async function renderJoin() {
 
 // ---------------------------------------------------------------------
 // APERTURA DI NUOVE SCUOLE E CLASSI DA PARTE DEI GENITORI
-// Per ora è SPENTA: si prova solo con la Scuola dell'infanzia Michetti.
+// Per ora è SPENTA: si prova solo con una scuola.
 // Il codice è tutto pronto qui sotto (renderStartClass, richieste da approvare):
 // per riaccenderla basta mettere true.
 // ---------------------------------------------------------------------
@@ -512,11 +512,11 @@ async function renderStartClass(hasProfile) {
   </div></header>
   <form id="sf" class="card stack" style="margin-top:18px">
     <div class="field"><label for="city">Città</label>
-      <input class="input" id="city" required minlength="2" maxlength="60" placeholder="Es. Francavilla al Mare" autocomplete="address-level2"></div>
+      <input class="input" id="city" required minlength="2" maxlength="60" placeholder="Es. Bologna" autocomplete="address-level2"></div>
     <div class="field"><label for="school">Scuola</label>
-      <input class="input" id="school" required minlength="3" maxlength="80" list="schoolList" placeholder="Es. Scuola primaria Michetti">
+      <input class="input" id="school" required minlength="3" maxlength="80" list="schoolList" placeholder="Es. Scuola primaria Gianni Rodari">
       <datalist id="schoolList"></datalist>
-      <p class="hint">Scrivi il tipo e il nome, es. "Scuola primaria Michetti". Se la scuola compare nell'elenco, sceglila da lì.</p></div>
+      <p class="hint">Scrivi il tipo e il nome, es. "Scuola primaria Gianni Rodari". Se la scuola compare nell'elenco, sceglila da lì.</p></div>
     <div class="field"><label for="cls">Classe o sezione</label>
       <input class="input" id="cls" required maxlength="40" placeholder="Es. 1A, oppure Sezione B · Bianchi">
       <p class="hint" id="clsHint"></p></div>
@@ -1152,7 +1152,7 @@ async function renderPark() {
       <p class="muted" style="margin:0">Puoi avvisare che ci sei adesso o che ci andrai più tardi, solo per oggi. Sparisce da solo all'ora di fine.</p>
       ${mySections().length > 1 ? sectionChips('psec', psec, 'Per quale sezione?') : ''}
       <div class="field"><label for="place">Dove sei?</label>
-        <input class="input" id="place" list="places" required minlength="2" maxlength="60" placeholder="Es. Parco della Rotonda">
+        <input class="input" id="place" list="places" required minlength="2" maxlength="60" placeholder="Es. Parco dei Pini">
         <datalist id="places"></datalist></div>
       <fieldset><legend class="legend">Quando?</legend>
         <div class="seg" style="grid-template-columns:repeat(2,minmax(0,1fr))">
